@@ -128,14 +128,6 @@ end
 
 let (^~) a b = fun c -> a c b
 
-let rec split_at i l =
-  if i <= 0 then [], l else
-  match l with
-  | [] -> assert false
-  | h :: t ->
-      let a, b = split_at (i-1) t in
-      (h :: a), b
-
 let dummy_pos = Lexing.{ pos_fname = ""; pos_lnum = 0; pos_bol = 0; pos_cnum = 0; }
 
 let dummy_loc =
@@ -326,44 +318,107 @@ let identify_fail ?(msg="ANF assumption broken") e =
     ~loc:(Uterm.location e.Uast.spexp_loc)
     "%s" msg
 
+let rec uncurry_type (t : core_type) =
+  match t.ptyp_desc with
+  | Ptyp_arrow (_, a, b) ->
+      let args, r = uncurry_type b in
+      a :: args, r
+  | _ -> [], t
+
+let true_term term_loc = Uast.{ term_desc = Ttrue; term_loc }
+
+let fun_param_kinds : (string, bool list) Hashtbl.t = Hashtbl.create 32
+
 let collect_params e =
-  let rec loop (accd, acck) e =
+  let rec loop (accd, acck, mask) e =
     match e.Uast.spexp_desc with
-    | Sexp_fun (_, None, pat, e, s) ->
+    | Sexp_fun (_, None, pat, e', s) ->
         let name, pty = get_pattern_id pat in
         begin match pty with
-        | Some ({ ptyp_desc = Ptyp_arrow (_,a,b); _ } as _tarr) ->
-            let p, r = mk_id "result", mk_id "result2" in
-            let p, r, pre, post =
+        | Some ({ ptyp_desc = Ptyp_arrow _; _ } as tarr) ->
+            let arg_tys, ret_ty = uncurry_type tarr in
+            let default_args = match arg_tys with
+              | [_] -> [ mk_id "result" ]
+              | _ -> List.mapi (fun i _ -> mk_id (Printf.sprintf "arg%d" (i + 1))) arg_tys in
+            let default_ret = mk_id "result2" in
+            let args, r, pre, post =
               match s with
-              | Some { fun_req; fun_ens; fun_header=None; _} ->
-                  p, r, fun_req, fun_ens
-              | Some { fun_req; fun_ens; fun_header=Some hd; _} ->
-                  let p, r =
-                    match hd.sp_hd_args, hd.sp_hd_ret with
-                    | [a], [r] -> labelled_arg a, labelled_arg r
-                    | _ -> assert false in
-                  p, r, fun_req, fun_ens
-              | None -> p, r, [], [] in
+              | None -> default_args, default_ret, [], []
+              | Some { fun_req; fun_ens; fun_header; _ } ->
+                  let args, r = match fun_header with
+                    | None -> default_args, default_ret
+                    | Some hd ->
+                        if List.length hd.sp_hd_args <> List.length arg_tys then
+                          identify_fail e ~msg:(Printf.sprintf
+                            "the specification of `%s' names %d argument(s), \
+                             its type has %d" name.id_name
+                            (List.length hd.sp_hd_args) (List.length arg_tys));
+                        let r = match hd.sp_hd_ret with
+                          | [r] -> labelled_arg r
+                          | _ -> identify_fail e ~msg:(Printf.sprintf
+                                   "the specification of `%s' must name one \
+                                    result" name.id_name) in
+                        List.map labelled_arg hd.sp_hd_args, r in
+                  (* Coma rejects a specified outcome ([kf]) whose parameter
+                     has no precondition: an absent [requires] means
+                     [requires true]. *)
+                  let pre = if fun_req = [] && fun_ens <> [] then [ true_term pat.ppat_loc ]
+                            else fun_req in
+                  args, r, pre, fun_ens in
             let kont = {
               kont_id   = name;
               kont_writes = [];
-              kont_arg  = [ p, omap_pty (Some a) ];
+              kont_arg  = List.map2 (fun a t -> a, omap_pty (Some t)) args arg_tys;
               kont_pre  = pre;
               kont_kont = [ {
                 kont_id   = { name with id_name = "k" ^ name.id_name };
                 kont_writes = [];
-                kont_arg  = [ r, omap_pty (Some b) ];
+                kont_arg  = [ r, omap_pty (Some ret_ty) ];
                 kont_kont = [];
                 kont_pre  = post; } ]; } in
-            loop (accd, kont :: acck) e
+            loop (accd, kont :: acck, true :: mask) e'
         | _ ->
             let b = name, pty in
-            loop (b :: accd, acck) e
+            loop (b :: accd, acck, false :: mask) e'
         end
-    | _ -> List.rev accd, List.rev acck, e
+    | _ -> List.rev accd, List.rev acck, List.rev mask, e
   in
-  loop ([], []) e
+  loop ([], [], []) e
+
+let eta_expand (tarr : core_type) (e : Uast.s_expression) =
+  let fail msg = identify_fail e ~msg in
+  match e.spexp_desc with
+  | Sexp_apply ({ spexp_desc = Sexp_ident { txt; _ }; _ } as head, args) ->
+      let fname = string_of_longident txt in
+      let mask = match Hashtbl.find_opt fun_param_kinds fname with
+        | Some mask -> mask
+        | None -> fail (Printf.sprintf
+            "unsupported functional value: `%s' is not a known function" fname) in
+      let m = List.length args in
+      let rec drop i l = if i = 0 then l else match l with
+        | [] -> [] | _ :: t -> drop (i - 1) t in
+      let missing = drop m mask in
+      let arg_tys, _ = uncurry_type tarr in
+      if missing = [] || List.length missing <> List.length arg_tys then
+        fail (Printf.sprintf
+          "the annotated type does not match a partial application of `%s'" fname);
+      if List.mem true missing then
+        fail "partial application with missing functional arguments is not supported";
+      let fresh = List.map (fun ty ->
+        let prefix = mk_prefix (Some ty) in
+        gen_id ~prefix ~loc:(location e.spexp_loc) (), ty) arg_tys in
+      let sexp_of_id (id, _) =
+        let loc = e.spexp_loc in
+        Uast.{ spexp_desc = Sexp_ident { txt = Longident.Lident id.id_name; loc };
+               spexp_loc = loc; spexp_loc_stack = []; spexp_attributes = [];
+               spexp_spec = None } in
+      let args = args @ List.map (fun x -> Asttypes.Nolabel, sexp_of_id x) fresh in
+      let body = { e with spexp_desc = Sexp_apply (head, args) } in
+      let params = List.map (fun (id, ty) -> id, Some ty) fresh in
+      params, [], List.map (fun _ -> false) fresh, body
+  | _ ->
+      fail "unsupported functional value: expected a lambda or a partial \
+            application of a known function"
 
 (** Rewrites [old x] (for a plain identifier [x]) into a reference to
     [old_x], and collects the names of every variable found under [old].
@@ -628,8 +683,6 @@ end
 type raise_set = S.t
 (* Maps function's name -> set of exceptions that can be raised *)
 let raisable_hmap: (string, S.t) Hashtbl.t = Hashtbl.create 32
-let toplevel_fun_types:
-  (string, (int * binder list) * (int * kont list)) Hashtbl.t = Hashtbl.create 32
 
 (* Maps variant type names -> their constructor names *)
 let variant_constructors : (string, string list) Hashtbl.t = Hashtbl.create 16
@@ -884,17 +937,23 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
   | Sexp_let ((Nonrecursive | Recursive), [svb], e2) ->
       let id, (pty : core_type option) = get_pattern_id svb.spvb_pat in
       begin match pty with
-      | Some ({ ptyp_desc = Ptyp_arrow (_, _, b); _ }) ->
+      | Some ({ ptyp_desc = Ptyp_arrow (_, _, b); _ } as tarr) ->
           let rec last = function { ptyp_desc = Ptyp_arrow (_, _, b); _ } -> last b | t -> t in
-          let params, kparams, pexp = collect_params svb.spvb_expr in
+          let params, kparams, mask, pexp =
+            match collect_params svb.spvb_expr with
+            | [], [], _, pexp -> eta_expand tarr pexp
+            | r -> r in
           let loc1 = location pexp.spexp_loc in
           let loc2 = location e2.spexp_loc in
           let retkid = gen_kid () in
           let retkidr = gen_id () in
           let kkk = mk_kont retkid [retkidr, Some (map_pty (last b))] None in
           let bodyk = mk_expr ~loc:loc1 @@ expr pexp (KName retkid) in
-          ELetK (id, params, kkk :: kparams, bodyk,
-                 mk_expr ~loc:loc2 @@ expr ~etype e2 k )
+          (* [id] is only in scope in [e2] *)
+          Hashtbl.add fun_param_kinds id.id_name mask;
+          let e2 = mk_expr ~loc:loc2 @@ expr ~etype e2 k in
+          Hashtbl.remove fun_param_kinds id.id_name;
+          ELetK (id, params, kkk :: kparams, bodyk, e2)
       | _ ->
           let e1 = svb.spvb_expr in
           let loc1 = location e1.spexp_loc in
@@ -1050,16 +1109,32 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
             let id = mk_id ~loc (string_of_longident txt) in
             CId id, id
         | _ -> assert false (* impossible (type error) *) in
-      let args = List.map (fun (_, e) -> atom_of_sexpr e) args in
+      let sargs = List.map snd args in
+      let args = List.map atom_of_sexpr sargs in
       let pargs, kargs =
-        try
-          let (lp, _), _ = Hashtbl.find toplevel_fun_types id.id_name in
-          let pargs, kargs = split_at lp args in
-          let kargs = List.map (function
-              | { atom_loc = loc; atom_desc = AId id } -> mk_callable ~loc @@ CId id
-              | _ -> assert false) kargs in
-          pargs, kargs
-        with Not_found -> args, [] in
+        match Hashtbl.find_opt fun_param_kinds id.id_name with
+        | None -> args, []
+        | Some mask ->
+            let n, m = List.length mask, List.length args in
+            if m < n then identify_fail e ~msg:(Printf.sprintf
+              "partial application of `%s' (%d argument(s) out of %d): \
+               bind it with a type-annotated let, e.g. \
+               `let (g: t -> u) = %s ... in'" id.id_name m n id.id_name);
+            if m > n then identify_fail e ~msg:(Printf.sprintf
+              "`%s' is applied to %d argument(s) but has %d parameter(s)"
+              id.id_name m n);
+            (* data arguments stay in order; functional arguments become
+               continuation arguments, in order *)
+            let kinds = List.combine mask (List.combine sargs args) in
+            let pargs = List.filter_map (fun (ho, (_, a)) ->
+              if ho then None else Some a) kinds in
+            let kargs = List.filter_map (fun (ho, (se, a)) ->
+              if not ho then None else match a.atom_desc with
+                | AId id -> Some (mk_callable ~loc:a.atom_loc @@ CId id)
+                | _ -> identify_fail se ~msg:
+                         "a functional argument must be a variable or a \
+                          function name (bind it with a let first)") kinds in
+            pargs, kargs in
       let k = match normalize_kont k with
         | KName k -> mk_callable @@ CId k
         | KExpr k -> k
@@ -1305,13 +1380,12 @@ and s_value_binding rec_flag (svb: Uast.s_value_binding) k =
 
      Let us ignore it, for now. *)
   ignore pty; (* TODO *)
-  let params, kparams, pexp = collect_params svb.spvb_expr in
+  let params, kparams, mask, pexp = collect_params svb.spvb_expr in
   let () =
     VARS.binders params  ;
     VARS.konts   kparams ;
     VARS.s_expr  pexp    in
-  let lp, lk = List.length params, List.length kparams in
-  let () = Hashtbl.add toplevel_fun_types id.id_name ((lp, params), (lk, kparams)) in
+  let () = Hashtbl.add fun_param_kinds id.id_name mask in
   let _params_id_of_spec = function
     (* FIXME? Paul [27-03-2026 11h42]
        Use this function to apply a substitution of variable names
