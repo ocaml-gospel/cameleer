@@ -327,10 +327,40 @@ let rec uncurry_type (t : core_type) =
 
 let true_term term_loc = Uast.{ term_desc = Ttrue; term_loc }
 
-let fun_param_kinds : (string, bool list) Hashtbl.t = Hashtbl.create 32
+let has_ghost_attr attrs =
+  List.exists (fun a -> a.attr_name.txt = "ghost") attrs
 
-let collect_params e =
-  let rec loop (accd, acck, mask) e =
+let rec pattern_is_ghost p =
+  has_ghost_attr p.ppat_attributes ||
+  match p.ppat_desc with
+  | Ppat_constraint (p, _) -> pattern_is_ghost p
+  | _ -> false
+
+let rec fun_params e =
+  match e.Uast.spexp_desc with
+  | Sexp_fun (_, None, p, e', _) -> p :: fun_params e'
+  | _ -> []
+
+(** Kind of a function parameter:
+    a functional parameter becomes a continuation parameter,
+    a ghost parameter can only receive ghost-compatible arguments. *)
+type param_kind = { functional : bool; ghost : bool }
+
+let data_param = { functional = false; ghost = false }
+
+let param_kind pat =
+  let functional = match snd (get_pattern_id pat) with
+    | Some { ptyp_desc = Ptyp_arrow _; _ } -> true
+    | _ -> false in
+  { functional; ghost = pattern_is_ghost pat }
+
+let param_kinds e = List.map param_kind (fun_params e)
+
+                    (* fname → param_kind list *)
+let fun_param_kinds : (string, param_kind list) Hashtbl.t = Hashtbl.create 32
+
+let collect_params e0 =
+  let rec loop (accd, acck) e =
     match e.Uast.spexp_desc with
     | Sexp_fun (_, None, pat, e', s) ->
         let name, pty = get_pattern_id pat in
@@ -376,33 +406,33 @@ let collect_params e =
                 kont_arg  = [ r, omap_pty (Some ret_ty) ];
                 kont_kont = [];
                 kont_pre  = post; } ]; } in
-            loop (accd, kont :: acck, true :: mask) e'
+            loop (accd, kont :: acck) e'
         | _ ->
             let b = name, pty in
-            loop (b :: accd, acck, false :: mask) e'
+            loop (b :: accd, acck) e'
         end
-    | _ -> List.rev accd, List.rev acck, List.rev mask, e
+    | _ -> List.rev accd, List.rev acck, param_kinds e0, e
   in
-  loop ([], [], []) e
+  loop ([], []) e0
 
 let eta_expand (tarr : core_type) (e : Uast.s_expression) =
   let fail msg = identify_fail e ~msg in
   match e.spexp_desc with
   | Sexp_apply ({ spexp_desc = Sexp_ident { txt; _ }; _ } as head, args) ->
       let fname = string_of_longident txt in
-      let mask = match Hashtbl.find_opt fun_param_kinds fname with
-        | Some mask -> mask
+      let kinds = match Hashtbl.find_opt fun_param_kinds fname with
+        | Some kinds -> kinds
         | None -> fail (Printf.sprintf
             "unsupported functional value: `%s' is not a known function" fname) in
       let m = List.length args in
       let rec drop i l = if i = 0 then l else match l with
         | [] -> [] | _ :: t -> drop (i - 1) t in
-      let missing = drop m mask in
+      let missing = drop m kinds in
       let arg_tys, _ = uncurry_type tarr in
       if missing = [] || List.length missing <> List.length arg_tys then
         fail (Printf.sprintf
           "the annotated type does not match a partial application of `%s'" fname);
-      if List.mem true missing then
+      if List.exists (fun k -> k.functional) missing then
         fail "partial application with missing functional arguments is not supported";
       let fresh = List.map (fun ty ->
         let prefix = mk_prefix (Some ty) in
@@ -415,7 +445,7 @@ let eta_expand (tarr : core_type) (e : Uast.s_expression) =
       let args = args @ List.map (fun x -> Asttypes.Nolabel, sexp_of_id x) fresh in
       let body = { e with spexp_desc = Sexp_apply (head, args) } in
       let params = List.map (fun (id, ty) -> id, Some ty) fresh in
-      params, [], List.map (fun _ -> false) fresh, body
+      params, [], List.map (fun _ -> data_param) fresh, body
   | _ ->
       fail "unsupported functional value: expected a lambda or a partial \
             application of a known function"
@@ -822,6 +852,146 @@ let bind_cast ty a =
   | None -> a
   | Some ty -> mk_atom ~loc:a.atom_loc @@ ACast (a, ty)
 
+(* Syntax: param [((x: t) [@ghost])]
+            local [let[@ghost] x = a in ...]
+
+   There is no ghost code in Coma (for now).
+   Ocaml ghost tagged expression are translated into ordinary ones in Coma.
+   We check here the non-interference: ghost cannot influences execution, just watch.
+   A ghost expression is restricted to constructors, variables and simple arithmetic,
+   hence it always terminates. *)
+module Ghost = struct
+  (** set of ghost ids *)
+  module Sstr = Set.Make (String)
+
+  let rec pattern_vars acc (p : Parsetree.pattern) =
+    match p.ppat_desc with
+    | Ppat_var { txt; _ } -> Sstr.add txt acc
+    | Ppat_tuple pl | Ppat_array pl -> List.fold_left pattern_vars acc pl
+    | Ppat_variant (_, Some p) | Ppat_open (_, p)
+    | Ppat_constraint (p, _) | Ppat_lazy p | Ppat_exception p
+    | Ppat_construct (_, Some (_, p)) -> pattern_vars acc p
+    | Ppat_alias (p, { txt; _ })      -> pattern_vars (Sstr.add txt acc) p
+    | Ppat_record (l, _) ->
+        List.fold_left (fun acc (_, p) -> pattern_vars acc p) acc l
+    | Ppat_or (p1, p2) -> pattern_vars (pattern_vars acc p1) p2
+    | _ -> acc
+
+  let bound_by p = pattern_vars Sstr.empty p
+
+  let bound_by_vbs vbs =
+    List.fold_left (fun acc (vb : Uast.s_value_binding) ->
+      pattern_vars acc vb.spvb_pat) Sstr.empty vbs
+
+  let opt f = function None -> false
+                     | Some x -> f x
+
+  (** Variables bound by the ghost parameters of [e]. *)
+  let ghost_params e =
+    List.fold_left (fun g p ->
+      if pattern_is_ghost p then Sstr.union (bound_by p) g else g)
+      Sstr.empty (fun_params e)
+
+  let is_ghost_let attrs (vb : Uast.s_value_binding) =
+       has_ghost_attr attrs
+    || has_ghost_attr vb.spvb_attributes
+    || pattern_is_ghost vb.spvb_pat
+
+  let rec mentions g e = if Sstr.is_empty g then false else
+    let m = mentions g in
+    let case g Uast.{ spc_lhs; spc_guard; spc_rhs; _ } =
+      let g = Sstr.diff g (bound_by spc_lhs) in
+      opt m spc_guard || mentions g spc_rhs in
+    match e.Uast.spexp_desc with
+    | Sexp_constant _ | Sexp_unreachable -> false
+    | Sexp_ident { txt; _ } -> Sstr.mem (string_of_longident txt) g
+    | Sexp_assert e
+    | Sexp_coerce (e, _, _)
+    | Sexp_constraint (e, _) -> m e
+    | Sexp_tuple el
+    | Sexp_array el -> List.exists m el
+    | Sexp_construct (_, o) -> opt m o
+    | Sexp_apply (f, args)  -> m f || List.exists (fun (_, a) -> m a) args
+    | Sexp_let (_, vbs, body) ->
+        List.exists Uast.(fun vb -> m vb.spvb_expr) vbs
+        || mentions (Sstr.diff g (bound_by_vbs vbs)) body
+    | Sexp_fun (_, _, p, body, _) -> mentions (Sstr.diff g (bound_by p)) body
+    | Sexp_ifthenelse (c, a, b) -> m c || m a || opt m b
+    | Sexp_sequence (a, b)
+    | Sexp_while (a, b, _)  -> m a || m b
+    | Sexp_match (s, cases)
+    | Sexp_try   (s, cases) -> m s || List.exists (case g) cases
+    | Sexp_function cases  ->         List.exists (case g) cases
+    | Sexp_for (p, lo, hi, _, body, _) ->
+        m lo || m hi || mentions (Sstr.diff g (bound_by p)) body
+    | _ -> true (* defensive default *)
+
+  (** Ghost annotation checker:
+      [g] set cannot interfere with expression [e]. *)
+  let rec check g e =
+    let no_ghost s e =
+      if mentions g e then
+        identify_fail e ~msg:(Printf.sprintf
+          "ghost value used in non-ghost code (%s)" s) in
+    let case g Uast.{ spc_lhs; spc_guard; spc_rhs; _ } =
+      let g = Sstr.diff g (bound_by spc_lhs) in
+      Option.iter (fun e -> if mentions g e then
+        identify_fail e ~msg:"ghost value used in a guard") spc_guard;
+      check g spc_rhs in
+    match e.Uast.spexp_desc with
+    | Sexp_let (_, [ vb ], body) when is_ghost_let e.spexp_attributes vb ->
+        if not (is_atomic vb.spvb_expr) then
+          identify_fail vb.spvb_expr ~msg:
+            "the definition of a ghost variable must be an atomic expression \
+             (constructors, variables, arithmetic)";
+        check (Sstr.union g (bound_by vb.spvb_pat)) body
+    | Sexp_let (_, vbs, body) ->
+        List.iter (fun (vb : Uast.s_value_binding) -> check g vb.spvb_expr) vbs;
+        let bound = bound_by_vbs vbs in
+        let locals = List.filter_map (fun (vb : Uast.s_value_binding) ->
+          match vb.spvb_expr.spexp_desc, Sstr.elements (bound_by vb.spvb_pat) with
+          | Sexp_fun _, [ name ] -> Some (name, param_kinds vb.spvb_expr)
+          | _ -> None) vbs in
+        List.iter (fun (n, kinds) -> Hashtbl.add fun_param_kinds n kinds) locals;
+        check (Sstr.diff g bound) body;
+        List.iter (fun (n, _) -> Hashtbl.remove fun_param_kinds n) locals
+    | Sexp_fun (_, _, p, body, _) ->
+        let bound = bound_by p in
+        let g = if pattern_is_ghost p then Sstr.union g bound
+                                      else Sstr.diff  g bound in
+        check g body
+    | Sexp_ifthenelse (c, a, b) ->
+        no_ghost "a condition" c; check g a; Option.iter (check g) b
+    | Sexp_match (s, cases) ->
+        no_ghost "a matched expression" s; List.iter (case g) cases
+    | Sexp_try (e1, cases) -> check g e1; List.iter (case g) cases
+    | Sexp_sequence (a, b) -> check g a; check g b
+    | Sexp_while (c, b, _) -> no_ghost "a loop condition" c; check g b
+    | Sexp_for (p, lo, hi, _, body, _) ->
+        no_ghost "a loop bound" lo; no_ghost "a loop bound" hi;
+        check (Sstr.diff g (bound_by p)) body
+    | Sexp_constraint (e', _) -> check g e'
+    | Sexp_apply ({ spexp_desc = Sexp_ident { txt; _ }; _ }, [ (_, a1); (_, a2) ])
+      when (let s = string_of_longident txt in is_and s || is_or s) ->
+        no_ghost "a condition" a1; check g a2
+    | _ when is_atomic e -> no_ghost "a non-ghost value" e
+    | Sexp_apply ({ spexp_desc = Sexp_ident { txt; _ }; _ }, args) ->
+        let fname = string_of_longident txt in
+        let kinds =
+          Option.value ~default:[] (Hashtbl.find_opt fun_param_kinds fname) in
+        List.iteri (fun i (_, a) ->
+          match List.nth_opt kinds i with
+          | Some { ghost = true; _ } -> ()
+          | _ ->
+            no_ghost (Printf.sprintf
+              "argument %d of `%s', which is not a ghost parameter" (i + 1) fname) a)
+          args
+    | Sexp_apply (f, args) ->
+        no_ghost "a function position" f;
+        List.iter (fun (_, a) -> no_ghost "an argument" a) args
+    | _ -> no_ghost "an unsupported construct" e
+end
+
 (** CPS translation of [e] where [k] is its normal continuation
 
     The translation is freely inspired by
@@ -939,7 +1109,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       begin match pty with
       | Some ({ ptyp_desc = Ptyp_arrow (_, _, b); _ } as tarr) ->
           let rec last = function { ptyp_desc = Ptyp_arrow (_, _, b); _ } -> last b | t -> t in
-          let params, kparams, mask, pexp =
+          let params, kparams, kinds, pexp =
             match collect_params svb.spvb_expr with
             | [], [], _, pexp -> eta_expand tarr pexp
             | r -> r in
@@ -950,7 +1120,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
           let kkk = mk_kont retkid [retkidr, Some (map_pty (last b))] None in
           let bodyk = mk_expr ~loc:loc1 @@ expr pexp (KName retkid) in
           (* [id] is only in scope in [e2] *)
-          Hashtbl.add fun_param_kinds id.id_name mask;
+          Hashtbl.add fun_param_kinds id.id_name kinds;
           let e2 = mk_expr ~loc:loc2 @@ expr ~etype e2 k in
           Hashtbl.remove fun_param_kinds id.id_name;
           ELetK (id, params, kkk :: kparams, bodyk, e2)
@@ -1114,8 +1284,8 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let pargs, kargs =
         match Hashtbl.find_opt fun_param_kinds id.id_name with
         | None -> args, []
-        | Some mask ->
-            let n, m = List.length mask, List.length args in
+        | Some kinds ->
+            let n, m = List.length kinds, List.length args in
             if m < n then identify_fail e ~msg:(Printf.sprintf
               "partial application of `%s' (%d argument(s) out of %d): \
                bind it with a type-annotated let, e.g. \
@@ -1125,11 +1295,11 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
               id.id_name m n);
             (* data arguments stay in order; functional arguments become
                continuation arguments, in order *)
-            let kinds = List.combine mask (List.combine sargs args) in
-            let pargs = List.filter_map (fun (ho, (_, a)) ->
-              if ho then None else Some a) kinds in
-            let kargs = List.filter_map (fun (ho, (se, a)) ->
-              if not ho then None else match a.atom_desc with
+            let kinds = List.combine kinds (List.combine sargs args) in
+            let pargs = List.filter_map (fun (k, (_, a)) ->
+              if k.functional then None else Some a) kinds in
+            let kargs = List.filter_map (fun (k, (se, a)) ->
+              if not k.functional then None else match a.atom_desc with
                 | AId id -> Some (mk_callable ~loc:a.atom_loc @@ CId id)
                 | _ -> identify_fail se ~msg:
                          "a functional argument must be a variable or a \
@@ -1242,7 +1412,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                     mk_expr @@ EApp (k, [az2], []),
                   mk_expr @@ EMatch (mk_atom (AId z), cases))) in
           expr e (KExpr kk)
-      | KExpr0 _ -> assert false 
+      | KExpr0 _ -> assert false
       end
 
   | Sexp_assert e when is_false e.spexp_desc -> EFail
@@ -1380,12 +1550,14 @@ and s_value_binding rec_flag (svb: Uast.s_value_binding) k =
 
      Let us ignore it, for now. *)
   ignore pty; (* TODO *)
-  let params, kparams, mask, pexp = collect_params svb.spvb_expr in
+  let params, kparams, kinds, pexp = collect_params svb.spvb_expr in
   let () =
     VARS.binders params  ;
     VARS.konts   kparams ;
     VARS.s_expr  pexp    in
-  let () = Hashtbl.add fun_param_kinds id.id_name mask in
+  let () = Hashtbl.add fun_param_kinds id.id_name kinds in
+  let () =
+    Ghost.check (Ghost.ghost_params svb.spvb_expr) pexp in
   let _params_id_of_spec = function
     (* FIXME? Paul [27-03-2026 11h42]
        Use this function to apply a substitution of variable names
