@@ -32,6 +32,7 @@ let set_file f =
   | _ -> usage ()
 
 let () = Arg.parse spec set_file usage_msg
+let () = Expression_coma.debug := !debug
 
 let fname = match !fname with None -> usage () | Some f -> f
 
@@ -64,4 +65,8 @@ let main file c =
     Format.fprintf fout "%a@." (PPComa.pp_program !std) fc
   end
 
-let () = main fname (open_in fname)
+let () =
+  try main fname (open_in fname) with
+  | (Why3.Loc.Located _ | Why3.Loc.Message _) as e ->
+      Format.eprintf "%a@." Why3.Exn_printer.exn_printer e;
+      exit 1

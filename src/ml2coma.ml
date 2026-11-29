@@ -99,7 +99,7 @@ let rec mk_ckont { kont_id; kont_writes; kont_arg; kont_kont; kont_pre } =
     ckont_pre = List.map (Uterm.term false) kont_pre } 
 
 let mk_precondition (arg: id) (case_id: id) (vars: Ml_lang.binder list list) =
-  Format.printf "D: arg=%-5s case_id=%-7s vars=[%s]@."
+  if !Ec.debug then Format.eprintf "D: arg=%-5s case_id=%-7s vars=[%s]@."
     arg.id_name
     case_id.id_name
     (String.concat ", "

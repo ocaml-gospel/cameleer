@@ -192,7 +192,9 @@ let gen_kid ?(prefix = "k") ?(loc=dummy_loc) () =
 let mk_prefix t =
   match t with
   | Some { ptyp_desc = Ptyp_constr ({txt;_}, _); _ } ->
-      String.make 1 (string_of_longident txt).[0]
+      let c = (string_of_longident txt).[0] in
+      if Char.lowercase_ascii c >= 'a' && Char.lowercase_ascii c <= 'z'
+      then String.make 1 c else "x"
   | _ -> "x"
 
 let mk_callable ?(loc=dummy_loc) callable_desc =
@@ -267,6 +269,8 @@ let constant s = match s with
   | Pconst_integer _ -> ACst (constant_int s)
   | _ -> assert false
 
+let debug = ref false
+
 let rec identify e =
   (* debugging only *)
   let open Format in
@@ -313,7 +317,7 @@ let rec identify e =
   | Sexp_unreachable -> eprintf "unreachable@."
 
 let identify_fail ?(msg="ANF assumption broken") e =
-  identify e;
+  if !debug then identify e;
   Why3.Loc.errorm
     ~loc:(Uterm.location e.Uast.spexp_loc)
     "%s" msg
@@ -651,7 +655,7 @@ let rec is_atomic e =
   | Sexp_apply ({ spexp_desc = Sexp_ident {txt = Lident "!"; _}; _ }, [(_, e1)]) ->
       is_atomic e1
   | _ ->
-      identify e; false
+      if !debug then identify e; false
 
 let rec atom_of_construct ?(loc=dummy_loc) c = match c with
   | ({ txt = Lident "true"; _ },  None) -> mk_atom ~loc atom_true
@@ -806,10 +810,6 @@ let mayraise e =
 type kont_type = KName of id | KExpr of callable | KExpr0 of expr
 (* KExpr0 e --> a unit-typed continuation substituted directly by [e] *)
 
-let normalize_kont = function
-  | KExpr0 e -> KExpr (mk_callable (CFun ([], [], e)))
-  | k -> k
-
 
 let caml_dummy_loc =
   { loc_start = dummy_pos ;
@@ -824,7 +824,11 @@ let mk_typ s =
 
 let tyunit = Some (mk_typ "unit")
 let tybool = Some (mk_typ "bool")
-let tyint = Some (mk_typ "int")
+let tyint  = Some (mk_typ "int")
+
+let normalize_kont = function
+  | KExpr0 e -> KExpr (mk_callable (CFun ([ gen_id ~prefix:"u" (), tyunit ], [], e)))
+  | k -> k
 
 let mk_preid_term ?(loc=Location.none) name =
   Uast.{ term_desc = Tpreid (Qpreid (Identifier.Preid.create ~loc name));
@@ -1623,7 +1627,9 @@ and s_value_binding rec_flag (svb: Uast.s_value_binding) k =
       let has_args = Hashtbl.find_opt exn_type_hmap s |> Option.join |> Option.is_some in
       let (kont_arg, pre) = match xpost_of_exn spec s with
         | None ->
-            (if has_args then [(arg_id, None)] else []), []
+            let xpty = try Hashtbl.find exn_type_hmap s with Not_found -> None in
+            if not has_args then [], [] else
+            [(gen_id (), omap_pty xpty)], []
         | Some (id, pty, terms) ->
             (if has_args then [(id, pty)] else []), terms in
       { kont_id   = mk_id s;

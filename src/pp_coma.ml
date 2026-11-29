@@ -182,7 +182,8 @@ and pp_callable ?(_fn_name="") fmt c =
 
 and pp_ppat_cexpr fmt (p, e) =
   List.iter (fun (x,b) ->
-    if b = None then (Format.printf "ppcoma --> (%s)@." x.id_name)) p;
+    if b = None && !Expression_coma.debug then
+      Format.eprintf "ppcoma --> (%s)@." x.id_name) p;
   fprintf fmt "(%s@[%a@]%s->@;<1 2>@[%a)@]"
     (if p = [] then "" else "fun ")
     (pp_print_list ~pp_sep:pp_space pp_cbinder) p
