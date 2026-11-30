@@ -100,7 +100,7 @@ type ckt =
           exists i. j <= i <= length w /\ mem w[j..i] r /\ exec_ck ck w i *)
 
 let rec a (s: word) (r: re) (i: int)
-          (ck: ckt)
+          ((ck: ckt) [@ghost])
           ((k : int -> bool)
             [@gospel "b = k j
                     requires mem s[i..j] r
@@ -118,11 +118,11 @@ let rec a (s: word) (r: re) (i: int)
       let (test: bool) = a s r1 i ck k in
       test || a s r2 i ck k
   | Concat (r1, r2) ->
-      let (ck2 : ckt) = CCat (r2, ck) in
+      let ((ck2 : ckt) [@ghost]) = CCat (r2, ck) in
       let (k2: int -> bool) = fun (j:int) -> a s r2 j ck k in
       a s r1 i ck2 k2
   | Star r1 ->
-      let (ck2 : ckt) = CStep (i, r, ck) in
+      let ((ck2 : ckt) [@ghost]) = CStep (i, r, ck) in
       let (k2: int -> bool) = fun (j:int) -> i < j && a s r j ck k in
       let (ki: bool) = k i in
       ki || a s r1 i ck2 k2
@@ -132,7 +132,7 @@ let rec a (s: word) (r: re) (i: int)
 let accept (r: re) (s: word): bool =
   let (n: int) = len s in
   let (k: int -> bool) = fun (j: int) -> j = n in
-  let (ck: ckt) = CInit n in
+  let ((ck: ckt) [@ghost]) = CInit n in
   a s r 0 ck k
 (*@ requires true
     ensures  result <-> mem s r *)
