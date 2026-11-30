@@ -40,7 +40,7 @@ type re =
       mem empty (Star r) *)
 (*@ axiom mems2:
       forall w1 w2: char seq, r: re.
-      mem w1 r -> mem w2 (Star r) -> mem (w1 ++ w2) (Star r) *)
+      mem w1 r -> w1 <> empty -> mem w2 (Star r) -> mem (w1 ++ w2) (Star r) *)
 
 (*@ axiom mem_inversion :
     forall z:char seq. forall z1:re.
@@ -53,8 +53,22 @@ type re =
          mem w1 r1 /\ mem w2 r2 /\ z = (w1 ++ w2) /\ z1 = Concat r1 r2) \/
      (exists r1:re. z = (empty: char seq) /\ z1 = Star r1) \/
      (exists w1:char seq, w2:char seq, r1:re.
-       mem w1 r1 /\ mem w2 (Star r1) /\ z = (w1 ++ w2) /\ z1 = Star r1)
- *)
+       mem w1 r1 /\ w1 <> empty /\ mem w2 (Star r1) /\ z = (w1 ++ w2) /\ z1 = Star r1) *)
+
+(*@ lemma app_prefix:
+  forall w1 w2: char seq.
+    let k: int = length w1 in
+    (w1 ++ w2)[..k] = w1 *)
+
+(*@ lemma app_suffix:
+  forall w1 w2: char seq.
+    let k: int = length w1 in
+    (w1 ++ w2)[k..] = w2 *)
+
+(*@ lemma sub_app:
+  forall w: char seq. forall i j k: int.
+    0 <= i <= k <= j <= length w ->
+      w[i..k] ++ w[k..j] = w[i..j] *)
 
 (*@ lemma mem_star_nonempty:
   forall w: char seq. forall r: re.
