@@ -32,28 +32,23 @@ let rec atom_free_ids (a: Ml_lang.atom) : string list =
   | AFun (_, _, _) -> []  *)
 
 let rec tpattern_to_args ?(ty=None) (p: Ml_lang.pattern) =
-  (* problem here: we need the types! *)
   let rec loop ty p =
     match p.Ml_lang.ppat_desc with
     | PVar id -> [id, ty]
     | PCst _n -> assert false
-    | PCons (_, args) -> List.concat_map (tpattern_to_args ~ty) args (* FIXME not sure about this «acc» *)
-    | PWild ->
-        (* assert (ty <> None); *)
-        [Ec.gen_id ~prefix:"_unused_ml2coma" (), ty]
-    | PTuple ps -> List.concat_map (tpattern_to_args ~ty) ps (* FIXME not sure about this «acc» *)
+    | PCons (_, args) -> List.concat_map tpattern_to_args args
+    | PWild -> [Ec.gen_id ~prefix:"_unused_ml2coma" (), ty]
+    | PTuple ps -> List.concat_map tpattern_to_args ps
     | PCast (p, t) -> loop (Some t) p in
   loop ty p
 
 (* ! PATTERN MATCHING HANDLERS CONSTRUCTION *)
 
-(* FIXME: we should accept [t] together with a type *)
-
-(* e.g. for `match t with Empty -> ... | Node(l,_,r) -> ...`
-        args   = "[t]"
+(* e.g. for `match (t: tree) with Empty -> ... | Node(l,_,r) -> ...`
+        args   = [(t, Some tree)]
         cases = [("Empty", []); ("Node", ["l"; "_x__001_"; "r"])]   *)
 type handler = {
-  args:   Ml_lang.cbinder list; (* FIXME: this should be [cbinder list] *)
+  args:   Ml_lang.cbinder list;
   cases: (Ml_lang.id * (Ml_lang.id * pty option) list * Ml_lang.cprecondition) list;
 }
 
@@ -230,16 +225,20 @@ let register_handler fn_name a cases m =
   let cases_pats = List.map fst cases in
   let key = handler_name_of_id fn_name in
   let args =
-    let rec loop a =
+    (* the type of the matched value: its annotation, or else the type of
+       the variable where it is bound *)
+    let rec loop ty a =
       match a.atom_desc with
       | AId id ->
-          let ty = try Ms.find id.id_name m with Not_found -> None in
+          let ty = match ty with
+            | Some _ -> ty
+            | None -> try Ms.find id.id_name m with Not_found -> None in
           [ id, ty ]
       | ATuple al ->
-          List.concat_map loop al
-      | ACast (a,_) -> loop a
+          List.concat_map (loop None) al
+      | ACast (a, t) -> loop (Some (E.core_type t)) a
       | _ -> failwith "A match expression must match on an identifier" in
-    loop a in
+    loop None a in
 
     let rec process_cases cases acc_pre =
       match cases with

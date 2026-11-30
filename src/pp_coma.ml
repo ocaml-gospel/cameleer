@@ -33,9 +33,8 @@ let pp_op, pp_constant = Pp_ml_lang.(pp_op, pp_constant)
 
 (* TODO: special case for [+++] *)
 let pp_cpre = (WPrint.pp_term ~attr:false).closed
-let pp_pty = (WPrint.pp_pty ~attr:false).closed
+let pp_pty = (WPrint.pp_pty ~attr:false).marked
 let pp_type_decl = WPrint.pp_decl
-(* FIXME? Why marked? *)
 
 let pp_cpre fmt = function
   | [] -> ()
