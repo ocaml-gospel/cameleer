@@ -597,12 +597,12 @@ let rec pattern (p: Parsetree.pattern) = match p.ppat_desc with
   | Ppat_open (_, _) -> assert false
 
 let is_unop = function
-  | "not" | "-" -> true
+  | "not" | "-" | "~-" -> true
   | _ -> false
 
 let get_unop = function
   | "not" -> OPNot
-  | "-" -> OPMinus
+  | "-" | "~-" -> OPMinus
   | _ -> assert false
 
 let is_binop, get_binop =
@@ -697,7 +697,7 @@ and atom_of_sexpr e =
   | Sexp_apply ({ spexp_desc = Sexp_ident {txt;_}; _ }, [(_, e1)])
     when is_unop (string_of_longident txt) ->
       let loc = location e1.spexp_loc in
-      let op = get_binop (string_of_longident txt) in
+      let op = get_unop (string_of_longident txt) in
       mk_atom ~loc (AUnop (op, atom_of_sexpr e1))
   | Sexp_apply ({ spexp_desc = Sexp_ident {txt = Lident "!"; _}; _ }, [(_, e1)]) ->
       atom_of_sexpr e1
@@ -845,7 +845,16 @@ let rec term_of_atomic_sexpr (e: Uast.s_expression) : Uast.term =
       let op = Identifier.Preid.create ~loc (string_of_longident txt) in
       Uast.{ term_desc = Tinfix (term_of_atomic_sexpr e1, op, term_of_atomic_sexpr e2);
              term_loc = loc }
-  | _ -> identify_fail ~msg:"for-loop bounds must be atomic" e
+  | Sexp_apply ({ spexp_desc = Sexp_ident {txt = Lident "!"; _}; _ }, [(_, e1)]) ->
+      term_of_atomic_sexpr e1
+  | Sexp_apply ({ spexp_desc = Sexp_ident {txt = Lident "not"; _}; _ }, [(_, e1)]) ->
+      Uast.{ term_desc = Tnot (term_of_atomic_sexpr e1); term_loc = loc }
+  | Sexp_apply ({ spexp_desc = Sexp_ident {txt = Lident ("-" | "~-"); _}; _ }, [(_, e1)]) ->
+      let zero = Uast.{ term_desc = Tconst (Pconst_integer ("0", None)); term_loc = loc } in
+      let op = Identifier.Preid.create ~loc "-" in
+      Uast.{ term_desc = Tinfix (zero, op, term_of_atomic_sexpr e1); term_loc = loc }
+  | _ -> identify_fail ~msg:"expected an atomic expression (variable, \
+                              constant or arithmetic)" e
 
 let mk_le_term ?(loc=Location.none) t1 t2 =
   let op = Identifier.Preid.create ~loc "infix <=" in
@@ -1420,6 +1429,14 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       end
 
   | Sexp_assert e when is_false e.spexp_desc -> EFail
+  | Sexp_assert e when is_atomic e ->
+      EAssert ([ term_of_atomic_sexpr e ], mk_expr ~loc (callk [atom_unit]))
+  | Sexp_assert e ->
+      let z  = gen_id ~prefix:"b" ~loc () in
+      let zt = mk_preid_term ~loc:e.spexp_loc z.id_name in
+      let check = mk_expr ~loc @@
+        EAssert ([ zt ], mk_expr ~loc (callk [atom_unit])) in
+      expr ~etype:tybool e (KExpr (mk_callable ~loc (CFun ([ z, tybool ], [], check))))
 
   | Sexp_constraint (e, ty) ->
       expr ~etype:(Some ty) e k
@@ -1508,7 +1525,6 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
   | Sexp_unreachable            -> EFail
   | Sexp_function _             -> assert false (* TODO *)
   (* TBC *)
-  | Sexp_assert _
   | Sexp_variant (_, _)
   | Sexp_record (_, _)
   | Sexp_field (_, _)
