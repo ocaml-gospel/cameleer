@@ -1161,6 +1161,13 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
   | Sexp_let ((Nonrecursive | Recursive), [svb], e2)
     when is_ref svb.spvb_expr.spexp_desc ->
       let id, pty = get_pattern_id svb.spvb_pat in
+      (match pty with
+       | Some { ptyp_desc = Ptyp_constr ({txt = Lident "ref"; _}, [_]); _ }
+       | None -> ()
+       | Some t ->
+           Why3.Loc.errorm ~loc:(Uterm.location t.ptyp_loc)
+             "`%s' is a reference: its type must be `t ref', \
+              as in `let (%s: int ref) = ref ... in'" id.id_name id.id_name);
       let[@warning "-8"] Uast.Sexp_apply (_, [(_, e0)]) = svb.spvb_expr.spexp_desc in
       let a = atom_of_sexpr e0 in
       let loc2 = location e2.spexp_loc in

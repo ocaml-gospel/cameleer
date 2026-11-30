@@ -49,7 +49,7 @@ let pp_cbinder ?(paren=true) fmt (id, pty) =
   match pty with
   | None -> fprintf fmt "%a" pp_id id
   | Some (Ptree.PTtyapp (Qident {id_str="ref";_}, [pty])) ->
-      fprintf fmt (protect_on paren "@[%a: %a@]") pp_id id
+      fprintf fmt (protect_on paren "@[&%a: %a@]") pp_id id
         pp_pty pty
   | Some pty ->
       fprintf fmt (protect_on paren "@[%a: %a@]") pp_id id
@@ -79,10 +79,13 @@ let rec pp_expr ?(_fn_name="") fmt (e: cexpr) =
         (fun fmt e -> pp_expr fmt e) e2
         (pp_cbinder ~paren:false) x
         (fun fmt e -> pp_atom fmt e) a
-  | CELetRef (x, a, e2) ->
+  | CELetRef ((id, pty), a, e2) ->
+      let pty = match pty with
+        | Some (Ptree.PTtyapp (Qident {id_str="ref";_}, [pty])) -> Some pty
+        | pty -> pty in
       fprintf fmt "@[%a@]@\n[&%a =@ @[<hov 2>%a@]]"
         (fun fmt e -> pp_expr fmt e) e2
-        (pp_cbinder ~paren:false) x
+        (pp_cbinder ~paren:false) (id, pty)
         (fun fmt e -> pp_atom fmt e) a
   | CEAssignRef (r, a, e2) ->
       fprintf fmt "@[[&%a <-@ @[<hov 2>%a@]]@]@\n@[%a@]"

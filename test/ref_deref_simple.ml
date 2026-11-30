@@ -1,17 +1,17 @@
 let f (x: int) : int =
-  let (r: int) = ref x in
+  let (r: int ref) = ref x in
   let (v: int) = !r in
   r := v + 1;
   !r
 
 let g (x: int) : int =
-  let (r: int) = ref x in
+  let (r: int ref) = ref x in
   r := !r + 1;
   !r
 
 let alloc_twice : int =
-  let (r: int) = ref 0 in
-  let (l: int) = ref 1 in
+  let (r: int ref) = ref 0 in
+  let (l: int ref) = ref 1 in
   r := !l;
   !r
 (*@ res = alloc_twice
