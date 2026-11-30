@@ -136,25 +136,3 @@ let accept (r: re) (s: word): bool =
   a s r 0 ck k
 (*@ requires true
     ensures  result <-> mem s r *)
-
-
-(*
-let w1 = []
-let w2 = [1;1;1;1;1]
-let w3 = [1;2;1]
-let w4 = [2;2;2;1]
-
-let r1 = Star (Char 1)
-let r2 = Star (Alt (Alt (Char 1, Char 2), Char 3))
-let r3 = Alt (Empty, Empty)
-
-let () =
-  assert (accept r1 w1);
-  assert (accept r1 w2);
-  assert (accept r2 w1);
-  assert (accept r2 w2);
-  assert (accept r2 w3);
-  assert (not @@ accept r3 w1);
-  assert (not @@ accept r3 w2);
-  assert (not @@ accept r1 w3);
-  assert (not @@ accept r1 w4) *)
