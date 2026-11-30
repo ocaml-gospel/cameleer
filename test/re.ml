@@ -98,4 +98,4 @@ let accept (r: re) (s: int list): bool =
     false
   with Exit (useless : int) -> true
 (*@ requires true
-    ensures  result <-> mem r s *)
+    ensures  result <-> mem s r *)

@@ -12,6 +12,8 @@ let rec string_of_longident = function
 module VARS = struct
   let names: (string, unit) Hashtbl.t = Hashtbl.create 16
 
+  let with_idents = ref true
+
   let id id =
     Hashtbl.replace names id.id_name ()
 
@@ -66,7 +68,8 @@ module VARS = struct
     match e.Uast.spexp_desc with
     | Sexp_fun (_, o, p, e, _) ->
         Option.iter s_expr o; ppattern p; s_expr e
-    | Sexp_ident {txt;_} -> register (string_of_longident txt)
+    | Sexp_ident {txt;_} ->
+        if !with_idents then register (string_of_longident txt)
     | Sexp_constant _ -> ()
     | Sexp_let (_, bl, e) ->
         List.iter (fun Uast.{ spvb_pat; spvb_expr; _ } ->
@@ -124,7 +127,22 @@ module VARS = struct
     | Sexp_extension _
     | Sexp_unreachable            -> ()
 
+  (** the names bound (by a parameter, a let or a pattern) in [e] *)
+  let bound_in e =
+    let saved = Hashtbl.copy names in
+    Hashtbl.reset names;
+    with_idents := false;
+    s_expr e;
+    with_idents := true;
+    let bound = Hashtbl.copy names in
+    Hashtbl.reset names;
+    Hashtbl.iter (Hashtbl.replace names) saved;
+    bound
 end
+
+(* names bound in the top-level function being translated: they hide the
+   top-level constants of the same name *)
+let local_names : (string, unit) Hashtbl.t ref = ref (Hashtbl.create 1)
 
 let (^~) a b = fun c -> a c b
 
@@ -614,6 +632,7 @@ let is_binop, get_binop =
       ("-", Some OPMinus);
       ("/", Some OPDiv);
       ("infix mod", Some OPMod);
+      ("mod", Some OPMod);
       ("<=", Some OPLe);
       (">=", Some OPGe);
       ("<", Some OPLt);
@@ -720,6 +739,28 @@ let raisable_hmap: (string, S.t) Hashtbl.t = Hashtbl.create 32
 
 (* Maps variant type names -> their constructor names *)
 let variant_constructors : (string, string list) Hashtbl.t = Hashtbl.create 16
+
+(* type aliases *)
+let (haliases : (string, Parsetree.core_type) Hashtbl.t) = Hashtbl.create 16
+
+let rec expand t =
+  match t.ptyp_desc with
+  | Parsetree.Ptyp_constr ({ txt = Longident.Lident s; _ }, []) ->
+      (match Hashtbl.find_opt haliases s with
+       | Some t' -> expand t'
+       | None -> t)
+  | _ -> t
+
+let constructors_of_type_name s =
+  let lid = Longident.Lident s in
+  let t = Parsetree.
+    { ptyp_desc = Ptyp_constr ({ txt = lid; loc = Location.none }, []);
+      ptyp_loc = Location.none; ptyp_loc_stack = []; ptyp_attributes = [] } in
+  match (expand t).ptyp_desc with
+  | Ptyp_constr ({ txt = Longident.Lident "list"; _ }, _) -> Some [ "[]"; "::" ]
+  | Ptyp_constr ({ txt; _ }, _) ->
+      Hashtbl.find_opt variant_constructors (string_of_longident txt)
+  | _ -> None
 
 (* Maps exception names -> their argument types *)
 let exn_type_hmap : (string, Ppxlib.core_type option) Hashtbl.t = Hashtbl.create 16
@@ -1025,6 +1066,12 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let a = mk_atom ~loc (constant c) in
       callk [bind_cast etype a]
 
+  | Sexp_ident {txt = Lident n; _}
+    when Hashtbl.find_opt fun_param_kinds n = Some []
+         && not (Hashtbl.mem !local_names n) ->
+      (* top-level constant = coma function without parameters *)
+      expr ~etype { e with spexp_desc = Sexp_apply (e, []) } k
+
   | Sexp_ident {txt; _} ->
       let id = mk_id ~loc (string_of_longident txt) in
       callk [mk_atom ~loc (AId id)]
@@ -1117,27 +1164,56 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let body = mk_expr ~loc:loc2 @@ expr ~etype e2 k in
       ELetRef ((id, pty), a, body)
 
-  | Sexp_let ((Nonrecursive | Recursive), [svb], e2) ->
+  | Sexp_let (((Nonrecursive | Recursive) as rflag), [svb], e2) ->
       let id, (pty : core_type option) = get_pattern_id svb.spvb_pat in
-      begin match pty with
-      | Some ({ ptyp_desc = Ptyp_arrow (_, _, b); _ } as tarr) ->
-          let rec last = function { ptyp_desc = Ptyp_arrow (_, _, b); _ } -> last b | t -> t in
-          let params, kparams, kinds, pexp =
-            match collect_params svb.spvb_expr with
-            | [], [], _, pexp -> eta_expand tarr pexp
-            | r -> r in
+      let local_fun = match pty, svb.spvb_expr.spexp_desc with
+        | Some ({ ptyp_desc = Ptyp_arrow (_, _, b); _ } as tarr), _ ->
+            let rec last = function
+              | { ptyp_desc = Ptyp_arrow (_, _, b); _ } -> last b | t -> t in
+            let r = match collect_params svb.spvb_expr with
+              | [], [], _, pexp -> eta_expand tarr pexp
+              | r -> r in
+            Some (last b, r)
+        | None, Sexp_fun _ ->
+            begin match collect_params svb.spvb_expr with
+            | (_, _, _, { spexp_desc = Sexp_constraint (_, ret); _ }) as r ->
+                Some (ret, r)
+            | _ -> identify_fail svb.spvb_expr ~msg:(Printf.sprintf
+                     "local function `%s': annotate its result type, e.g. \
+                      `let %s (x: t) : u = ...'" id.id_name id.id_name)
+            end
+        | _ -> None in
+      begin match local_fun with
+      | Some (ret, (params, kparams, kinds, pexp)) ->
           let loc1 = location pexp.spexp_loc in
           let loc2 = location e2.spexp_loc in
           let retkid = gen_kid () in
-          let retkidr = gen_id () in
-          let kkk = mk_kont retkid [retkidr, Some (map_pty (last b))] None in
+          let spec = Option.map (fun (sp : U.val_spec) ->
+            (* references = coma variables: drop the [!] *)
+            let strip = List.map (fun t -> fst (extract_old t)) in
+            { sp with sp_pre = strip sp.sp_pre; sp_post = strip sp.sp_post })
+            svb.spvb_vspec in
+          let retkidr = match spec with
+            | Some U.{ sp_header = Some { sp_hd_ret = [r]; _ }; _ } -> labelled_arg r
+            | Some _ -> mk_id "result"
+            | None -> gen_id () in
+          let kkk = mk_kont retkid [retkidr, Some (map_pty ret)] spec in
           let bodyk = mk_expr ~loc:loc1 @@ expr pexp (KName retkid) in
+          let bodyk = match spec with
+            | Some _ ->
+                mk_expr ~loc:loc1 @@ EAssert (pre_of_spec spec,
+                  mk_expr ~loc:loc1 @@ EHide bodyk)
+            | None when rflag = Recursive ->
+                identify_fail svb.spvb_expr ~msg:(Printf.sprintf
+                  "local recursive function `%s' needs a specification \
+                   (requires/ensures), Coma cannot unfold it" id.id_name)
+            | None -> bodyk in
           (* [id] is only in scope in [e2] *)
           Hashtbl.add fun_param_kinds id.id_name kinds;
           let e2 = mk_expr ~loc:loc2 @@ expr ~etype e2 k in
           Hashtbl.remove fun_param_kinds id.id_name;
           ELetK (id, params, kkk :: kparams, bodyk, e2)
-      | _ ->
+      | None ->
           let e1 = svb.spvb_expr in
           let loc1 = location e1.spexp_loc in
           let loc2 = location e2.spexp_loc in
@@ -1571,6 +1647,7 @@ and s_value_binding rec_flag (svb: Uast.s_value_binding) k =
      Let us ignore it, for now. *)
   ignore pty; (* TODO *)
   let params, kparams, kinds, pexp = collect_params svb.spvb_expr in
+  local_names := VARS.bound_in svb.spvb_expr;
   let () =
     VARS.binders params  ;
     VARS.konts   kparams ;

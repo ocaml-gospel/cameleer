@@ -20,6 +20,9 @@ exception ListCons
 let (htypes : (string, (string * Parsetree.core_type list) list) Hashtbl.t)
   = Hashtbl.create 16
 
+let expand = E.expand
+let haliases = E.haliases
+
 let get_type_informations t s =
   if s = "::" then raise ListCons else
   match Hashtbl.find_opt htypes t with
@@ -96,7 +99,7 @@ let pattern_type p = match p.ppat_desc with
 let core_type_to_string t =
   match Parsetree.(t.ptyp_desc) with
   | Parsetree.Ptyp_constr ({ txt; loc = _ }, _) -> E.string_of_longident txt
-  | Parsetree.Ptyp_tuple _ -> failwith "todo"
+  | Parsetree.Ptyp_tuple _ -> "*"
   | Parsetree.Ptyp_var s -> s
   | Parsetree.Ptyp_any -> assert false
   | Parsetree.Ptyp_arrow (_, _, _) -> assert false
@@ -140,7 +143,8 @@ let instanciate sl t =
     | Parsetree.Ptyp_var _a ->
         (try List.hd sl with _ -> failwith "broken assumption 1 type argument maximum")
         (* generalize line -1 with: List.assoc a sl *)
-    | Parsetree.Ptyp_tuple _ -> assert false
+    | Parsetree.Ptyp_tuple l ->
+        { t with ptyp_desc = Parsetree.Ptyp_tuple (List.map loop l) }
     | Parsetree.Ptyp_any -> assert false
     | Parsetree.Ptyp_arrow (_, _, _) -> assert false
     | Parsetree.Ptyp_object (_, _) -> assert false
@@ -151,6 +155,21 @@ let instanciate sl t =
     | Parsetree.Ptyp_package _ -> assert false
     | Parsetree.Ptyp_extension _ -> assert false in
   loop t
+
+let tuple_types t = match (expand t).ptyp_desc with
+  | Ptyp_tuple ts -> Some ts
+  | _ -> None
+
+let list_elt t = match (expand t).ptyp_desc with
+  | Ptyp_constr ({ txt = Longident.Lident "list"; _ }, [e]) -> Some e
+  | _ -> None
+
+let column_is_tuple t rl =
+  match atom_types t with
+  | [ty] ->
+      (tuple_types ty <> None)
+      && List.exists (function (p :: _, _) -> p_is_tuple p | _ -> false) rl
+  | _ -> false
 
 let compile
   ~(mk_case: atom -> (pattern * 'a) list -> 'a)
@@ -182,9 +201,34 @@ let compile
               loop p
           | _, _ -> assert false) rl in
         compile tl rl
+    | t :: tl, _ when column_is_tuple t rl ->
+        (* a variable of tuple type matched against tuple patterns:
+           bind its components with a single [tuple] case *)
+        let[@warning "-8"] [ty] = atom_types t in
+        let[@warning "-8"] (Some ts) = tuple_types ty in
+        let ids = List.map (fun ty ->
+          E.gen_id ~prefix:(E.mk_prefix (Some ty)) ()) ts in
+        let atoms = List.map2 (fun i ty ->
+          E.mk_atom (ACast (E.mk_atom (AId i), ty))) ids ts in
+        let pvars = List.map2 (fun i ty ->
+          E.mk_pattern (PCast (E.mk_pattern (PVar i), ty))) ids ts in
+        let wilds loc = List.map (fun ty ->
+          E.mk_pattern ~loc (PCast (E.mk_pattern ~loc PWild, ty))) ts in
+        let rl = List.map (function
+          | [], _ -> assert false
+          | p :: pl, a ->
+              let rec loop ty p = match p.ppat_desc with
+                | PCast (p, ty) -> loop ty p
+                | PTuple ps -> ps @ pl, a
+                | PWild -> wilds p.ppat_loc @ pl, a
+                | PVar id -> wilds p.ppat_loc @ pl, mk_let id ty t a
+                | PCst _ | PCons _ -> assert false in
+              loop ty p) rl in
+        let ptuple = E.mk_pattern (PCast (E.mk_pattern (PTuple pvars), ty)) in
+        mk_case t [ptuple, compile (atoms @ tl) rl]
     | t :: tl, _ -> (* process the leftmost column *)
         let[@warning "-8"] [ty] = atom_types t in
-        let name_ty = core_type_to_string ty in
+        let name_ty = core_type_to_string (expand ty) in
         let rl_tail, fc = (* [fc] = first column of the matrix *)
           List.fold_right (fun (pl,a) (rl, fc) ->
             match pl with [] -> assert false
@@ -272,15 +316,29 @@ let annot a pl =
     | PCast (p', t) ->
         let ppat_desc = PCast (f ty p', t) in
         { p with ppat_desc }
-    | PWild | PVar _ | PCst _ | PTuple _ ->
+    | PTuple ps ->
+        let ps = match tuple_types ty with
+          | Some ts when List.length ts = List.length ps -> List.map2 f ts ps
+          | _ -> ps in
+        let ppat_desc = PCast ({ p with ppat_desc = PTuple ps }, ty) in
+        { p with ppat_desc }
+    | PWild | PVar _ | PCst _ ->
         let ppat_desc = PCast (p, ty) in
         { p with ppat_desc }
+    | PCons (c, pl2) when c.id_name = "::" || c.id_name = "[]" ->
+        let tys = match pl2, list_elt ty with
+          | [], _ -> []
+          | _, Some e -> [e; ty]
+          | _, None -> List.map pattern_type pl2 in
+        let pl2 = List.map2 f tys pl2 in
+        let pc = E.mk_pattern (PCons (c, pl2)) in
+        { p with ppat_desc = PCast (pc, ty) }
     | PCons (c, pl2) ->
-        let name_ty = core_type_to_string ty in
+        let name_ty = core_type_to_string (expand ty) in
         let tys =
           try get_type_informations name_ty c.id_name
           with ListCons -> List.map pattern_type pl2 in
-        let sl = get_vars_core_type ty in
+        let sl = get_vars_core_type (expand ty) in
         let tys' = (* instanciate sl in tys *)
           (* let sl = assert false in (* faire la liste d'assoc *) *)
           let mk_core_type ptyp_desc =
@@ -295,18 +353,7 @@ let annot a pl =
             mk_core_type @@ Parsetree.Ptyp_constr ({loc;txt}, [])
             ) sl in
           List.map (instanciate sl) tys in
-        (* let () =
-          let open Format in
-          Format.printf "ty = %a | name_ty = %s | sl = %a | tys = @[%a@] | tys' @[%a@]@."
-            Pp_ml_lang.pp_pty ty
-            name_ty
-            (pp_print_list ~pp_sep:pp_print_space pp_tov) sl
-            (pp_print_list ~pp_sep:pp_print_space Pp_ml_lang.pp_pty) tys
-            (pp_print_list ~pp_sep:pp_print_space Pp_ml_lang.pp_pty) tys' in *)
         let pl2 = List.map2 f tys' pl2 in
-        (* let pl2 = try List.map2 f tys' pl2 with e ->
-          Format.printf "ICI %s %d %d@." c.id_name (List.length tys') (List.length pl2);
-          raise e in *)
         let pc = E.mk_pattern (PCons (c, pl2)) in
         let ppat_desc = PCast (pc, ty) in
         { p with ppat_desc } in
@@ -423,8 +470,11 @@ let compile_pattern (d: declaration) =
       let decl_desc = DFun (r,id,bl,pre,olds,kl, expr e) in
       { d with decl_desc }
   | DType (_, dl) ->
-      List.iter (fun Gospel.Uast.{ tname; tkind; _ } ->
-        add_type tname.txt tkind) dl;
+      List.iter (fun Gospel.Uast.{ tname; tkind; tmanifest; tparams; _ } ->
+        add_type tname.txt tkind;
+        match tkind, tmanifest, tparams with
+        | Ptype_abstract, Some t, [] -> Hashtbl.replace haliases tname.txt t
+        | _ -> ()) dl;
       d
   | DFunction _
   | DType2 _

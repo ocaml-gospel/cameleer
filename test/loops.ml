@@ -49,13 +49,13 @@ let fibonacci (n: int) : int =
       requires n >= 0
       ensures  r = fib n *)
 
-let test : int =
+let test_const : int =
   let (x: int) = 2 in
   x + 1
 
 let test3 (n: int): int =
   for i = 0 to n - 1 do
-    let (aux: int) = test in
+    let (aux: int) = test_const in
     aux + 1
   done;
   1

@@ -124,6 +124,12 @@ let rec pp_expr ?(_fn_name="") fmt (e: cexpr) =
 
 and pp_atom ?(comma_tuple=true) ?(paren=false) ?(curly=false) fmt (a: catom) =
   match a.catom_desc with
+  | CABinop (a1, ((OPDiv | OPMod) as op), a2) ->
+      fprintf fmt
+        (protect_on paren (curly_braces curly "@[%s %a %a@]"))
+        (if op = OPDiv then "div" else "mod")
+        (fun fmt a -> pp_atom ~paren:true fmt a) a1
+        (fun fmt a -> pp_atom ~paren:true fmt a) a2
   | CABinop (a1, op, a2) ->
       fprintf fmt
         (protect_on paren (curly_braces curly "@[%a %a %a@]"))

@@ -1,3 +1,5 @@
+(* run_tests: --stdlib list.Append,list.Reverse *)
+
 (* OCAML *)
 
 (* use int.Int
@@ -14,16 +16,19 @@ let rev_append (l0 : int list) (r0 : int list) : int list =
   let (r: int list ref) = ref r0 in
   let (l: int list ref) = ref l0 in
 
-  let rec loop =
+  let rec loop (u: unit) : int list =
     let (aux: int list) = !l in
     match (aux: int list) with
     | [] -> !r
     | (h: int):: (t: int list) ->
         r := h :: !r;
         l := t;
-        loop
+        loop ()
+  (*@ res = loop u
+      requires reverse !l ++ !r = reverse l0 ++ r0
+      ensures res = reverse l0 ++ r0 *)
   in
-  loop
+  loop ()
 (*@ requires true
     ensures result = (reverse l0) ++ r0 *)
 

@@ -41,4 +41,10 @@ val debug : bool ref
 
 val variant_constructors : (string, string list) Hashtbl.t
 
+val haliases : (string, Parsetree.core_type) Hashtbl.t
+
+val expand : Parsetree.core_type -> Parsetree.core_type
+
+val constructors_of_type_name : string -> string list option
+
 val s_value_binding : rec_flag -> Uast.s_value_binding -> id -> declaration

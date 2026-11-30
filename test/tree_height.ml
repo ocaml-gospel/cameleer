@@ -42,9 +42,9 @@ let rec height2 (t: 'a tree) : int =
       variant t
       ensures r > 0*)
 
-let test =
-      let t2 = Node (Empty, 1, Empty) in
-      height t2
+let test : int =
+  let (t2: int tree) = Node (Empty, 1, Empty) in
+  height t2
 
 
 

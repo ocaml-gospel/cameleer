@@ -11,6 +11,8 @@
 #   -v, --verbose        show Why3 output on failure
 #
 # The Why3 binary is taken from $WHY3, or else from the PATH (which why3).
+# A test file can give extra cli_coma options in a comment of the form
+#   (* run_tests: --stdlib seq.Seq *)
 
 RESET="\033[0m"
 RED="\033[31m"
@@ -18,7 +20,7 @@ GREEN="\033[32m"
 YELLOW="\033[33m"
 
 usage() {
-    sed -n '3,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -85,7 +87,8 @@ for file in "$@"; do
     [ -e "${file}" ] || continue
     name="${file%.*}.coma"
 
-    if ! dune exec bin/cli_coma.exe -- ${cli_args} "${file}" >"${log}" 2>&1 \
+    file_args=$(sed -n 's/^(\* run_tests: \(.*\) \*)$/\1/p' "${file}" | head -n 1)
+    if ! dune exec bin/cli_coma.exe -- ${cli_args} ${file_args} "${file}" >"${log}" 2>&1 \
        || [ ! -e "${name}" ]; then
         printf "${RED}%s${RESET}\n" "ko: ${file} (translation)"
         [ "${verbose}" = 1 ] && grep -v '^D: ' "${log}" | tail -n 20
@@ -115,7 +118,10 @@ for file in "$@"; do
             # failed goals, then any other message (e.g. typing errors)
             awk '/^Goal /{g=$2} /Prover result is/ && !/Valid/ {
                      sub(/.*Prover result is: /, ""); print "    " g " " $0 }' "${log}"
-            grep -v "Prover result is\|^Goal \|^File \|^$" "${log}" | tail -n 10
+            # other messages, with their "File ..." location line
+            awk '/^File .*:$/{f=$0; next}
+                 /^Goal |Prover result is|^$/{f=""; next}
+                 {if (f != "") print f; f=""; print}' "${log}" | tail -n 10
         fi
         echo "    ${WHY3} prove ${loadpath} ${prover_args} ${name}"
         ko=$((ko + 1)); failed="${failed} ${file}"

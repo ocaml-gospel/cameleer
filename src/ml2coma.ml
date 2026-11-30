@@ -98,7 +98,8 @@ let rec mk_ckont { kont_id; kont_writes; kont_arg; kont_kont; kont_pre } =
     ckont_kont;
     ckont_pre = List.map (Uterm.term false) kont_pre } 
 
-let mk_precondition (arg: id) (case_id: id) (vars: Ml_lang.binder list list) =
+let mk_precondition ?(tuple=false) (arg: id) (case_id: id)
+    (vars: Ml_lang.binder list list) =
   if !Ec.debug then Format.eprintf "D: arg=%-5s case_id=%-7s vars=[%s]@."
     arg.id_name
     case_id.id_name
@@ -122,6 +123,7 @@ let mk_precondition (arg: id) (case_id: id) (vars: Ml_lang.binder list list) =
         |> fun xxx -> Some (mk_uast_term ~loc:loc_r (Uast.Ttuple xxx))
     ) vars in
   let rhs = match rhs_args with
+    | rs when tuple -> mk_uast_term ~loc:loc_r (Uast.Ttuple rs)
     | [] -> mk_uast_term ~loc:loc_r (Uast.Tpreid qid)
     | rs -> mk_uast_term ~loc:loc_r (Uast.Tidapp (qid, rs)) in
   let eq_term = Identifier.Preid.create ~loc:loc_l "infix =" in
@@ -172,6 +174,13 @@ let rec case_of_branch ?(ty=None) args (p : Ml_lang.pattern) =
       let b = binder (var, ty) in
       let (positive_pre, negative_pre) = mk_precondition (List.hd args) var [] in
       (kont_id, [b], [positive_pre], [negative_pre])
+  | PTuple ps when List.length args = 1 && List.length ps <> 1 -> (* single variable of tuple type *)
+      let vars = List.map (tpattern_to_args ~ty) ps in
+      let binders = List.map (List.map binder) vars in
+      let id = Ec.mk_id ~loc:p.ppat_loc "tuple" in
+      let (positive_pre, negative_pre) =
+        mk_precondition ~tuple:true (List.hd args) id vars in
+      (id, List.flatten binders, [positive_pre], [negative_pre])
   | PTuple ps ->
       let sub_cases = List.map2 (fun a p ->
         let arg_i = [a] in
@@ -197,10 +206,7 @@ let rec constructors_of_pty (ty : Ptree.pty) =
   match ty with
   | PTparen ty -> constructors_of_pty ty
   | PTtyapp ((Qident id | Qdot (_, id)), _) ->
-      begin match id.id_str with
-      | "list" -> Some [ "[]"; "::" ]
-      | s -> Hashtbl.find_opt Ec.variant_constructors s
-      end
+      Ec.constructors_of_type_name id.id_str
   | _ -> None
 
 let rec pat_constructor (p : Ml_lang.pattern) =

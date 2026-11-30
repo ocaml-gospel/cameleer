@@ -44,7 +44,7 @@ let f2 (a : bool): int =
   with E (x : int) -> x
 
 (* no additional continuation *)
-let f2 (a : bool): int =
+let f2_all (a : bool): int =
   try
     g1 a
   with E (x : int) -> x
@@ -58,7 +58,7 @@ let f3 (a : bool) (b : bool) : int =
      | G (y : int) -> y
 
 (* catches exceptions from [g]+[H] but may raise [G] *)
-let f3 (a : bool) (b : bool) : int =
+let f3_reraise (a : bool) (b : bool) : int =
   try
     if (b : bool) then g1 a else raise (H 13)
   with E (x : int) -> x

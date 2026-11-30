@@ -1,8 +1,4 @@
-(* Run with:
-
-    dune exec bin/cli_coma.exe -- --coma --pat --stdlib "seq.Seq,seq.FreeMonoid" test/ho.ml
-
- *)
+(* run_tests: --stdlib seq.Seq,seq.FreeMonoid *)
 
 type char
 
