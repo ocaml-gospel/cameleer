@@ -1002,14 +1002,19 @@ module Ghost = struct
             "the definition of a ghost variable must be an atomic expression \
              (constructors, variables, arithmetic)";
         check (Sstr.union g (bound_by vb.spvb_pat)) body
-    | Sexp_let (_, vbs, body) ->
-        List.iter (fun (vb : Uast.s_value_binding) -> check g vb.spvb_expr) vbs;
+    | Sexp_let (rflag, vbs, body) ->
         let bound = bound_by_vbs vbs in
         let locals = List.filter_map (fun (vb : Uast.s_value_binding) ->
           match vb.spvb_expr.spexp_desc, Sstr.elements (bound_by vb.spvb_pat) with
           | Sexp_fun _, [ name ] -> Some (name, param_kinds vb.spvb_expr)
           | _ -> None) vbs in
-        List.iter (fun (n, kinds) -> Hashtbl.add fun_param_kinds n kinds) locals;
+        let add () =
+          List.iter (fun (n, kinds) -> Hashtbl.add fun_param_kinds n kinds) locals in
+        let g_vbs = match rflag with
+          | Recursive -> add (); Sstr.diff g bound
+          | Nonrecursive -> g in
+        List.iter (fun (vb : Uast.s_value_binding) -> check g_vbs vb.spvb_expr) vbs;
+        if rflag = Nonrecursive then add ();
         check (Sstr.diff g bound) body;
         List.iter (fun (n, _) -> Hashtbl.remove fun_param_kinds n) locals
     | Sexp_fun (_, _, p, body, _) ->
@@ -1198,17 +1203,37 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
           let loc1 = location pexp.spexp_loc in
           let loc2 = location e2.spexp_loc in
           let retkid = gen_kid () in
+          (* the spec can be:
+            - a comment [(*@ ... *)] comment on the declaration ([let])
+              - an attribute [[@gospel "..."]] on the [fun] *)
+          let vspec = match svb.spvb_vspec, svb.spvb_expr.spexp_desc with
+            | (Some _ as s), _ -> s
+            | None, Sexp_fun (_, _, _, _, Some (fs : U.fun_spec)) ->
+                Some U.{ sp_header = fs.fun_header;
+                         sp_pre = fs.fun_req; sp_post = fs.fun_ens;
+                         sp_variant = fs.fun_variant;
+                         sp_diverge = false; sp_pure = false;
+                         sp_text = fs.fun_text; sp_loc = fs.fun_loc ;
+                         sp_xpost = []; sp_checks = []; sp_writes = [];
+                         sp_consumes = [];  sp_equiv = []; }
+            | None, _ -> None in
           let spec = Option.map (fun (sp : U.val_spec) ->
             (* references = coma variables: drop the [!] *)
             let strip = List.map (fun t -> fst (extract_old t)) in
-            { sp with sp_pre = strip sp.sp_pre; sp_post = strip sp.sp_post })
-            svb.spvb_vspec in
+            (* no [ensures] means [ensures true] *)
+            let post = match sp.sp_post with
+              | [] -> [ true_term svb.spvb_expr.spexp_loc ]
+              | post -> strip post in
+            { sp with sp_pre = strip sp.sp_pre; sp_post = post })
+            vspec in
           let retkidr = match spec with
             | Some U.{ sp_header = Some { sp_hd_ret = [r]; _ }; _ } -> labelled_arg r
             | Some _ -> mk_id "result"
             | None -> gen_id () in
           let kkk = mk_kont retkid [retkidr, Some (map_pty ret)] spec in
+          if rflag = Recursive then Hashtbl.add fun_param_kinds id.id_name kinds;
           let bodyk = mk_expr ~loc:loc1 @@ expr pexp (KName retkid) in
+          if rflag = Recursive then Hashtbl.remove fun_param_kinds id.id_name;
           let bodyk = match spec with
             | Some _ ->
                 mk_expr ~loc:loc1 @@ EAssert (pre_of_spec spec,
@@ -1218,11 +1243,10 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                   "local recursive function `%s' needs a specification \
                    (requires/ensures), Coma cannot unfold it" id.id_name)
             | None -> bodyk in
-          (* [id] is only in scope in [e2] *)
           Hashtbl.add fun_param_kinds id.id_name kinds;
           let e2 = mk_expr ~loc:loc2 @@ expr ~etype e2 k in
           Hashtbl.remove fun_param_kinds id.id_name;
-          ELetK (id, params, kkk :: kparams, bodyk, e2)
+          ELetK (id, params, kparams @ [kkk], bodyk, e2)
       | None ->
           let e1 = svb.spvb_expr in
           let loc1 = location e1.spexp_loc in
