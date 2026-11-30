@@ -132,19 +132,19 @@ and pp_atom ?(comma_tuple=true) ?(paren=false) ?(curly=false) fmt (a: catom) =
   | CABinop (a1, op, a2) ->
       fprintf fmt
         (protect_on paren (curly_braces curly "@[%a %a %a@]"))
-        (fun fmt a -> pp_atom ~paren fmt a) a1
+        (fun fmt a -> pp_atom ~paren:true fmt a) a1
          pp_op op
-        (fun fmt a -> pp_atom ~paren fmt a) a2
+        (fun fmt a -> pp_atom ~paren:true fmt a) a2
   | CAUnop (op, a1) ->
       fprintf fmt
         (protect_on paren (curly_braces curly "@[%a %a@]"))
-        pp_op op (fun fmt a -> pp_atom ~paren fmt a) a1
+        pp_op op (fun fmt a -> pp_atom ~paren:true fmt a) a1
   | CACst c -> fprintf fmt (curly_braces curly "%a") pp_constant c
   | CAFun (binder, e) ->
       fprintf fmt (protect_on true "@[fun @[%a@] -> @[<hov 2>%a@]@]")
         (pp_cbinder ~paren:true) binder
         (fun fmt e -> pp_expr fmt e) e
-  | CAId x -> fprintf fmt (protect_on paren @@ curly_braces curly "%s") x.id_name
+  | CAId x -> fprintf fmt (curly_braces curly "%s") x.id_name
   | CATuple al ->
       let pp_sep = if comma_tuple then pp_comma else pp_space in
       fprintf fmt (protect_on paren (curly_braces curly "@[%a@]"))
@@ -152,19 +152,15 @@ and pp_atom ?(comma_tuple=true) ?(paren=false) ?(curly=false) fmt (a: catom) =
   (* case of list *)
   | CACons ({id_name="[]";_}, []) -> fprintf fmt (curly_braces curly "Nil")
   | CACons ({id_name="::";_}, [h;t]) ->
-      fprintf fmt (curly_braces curly "Cons @[%a@] @[%a@]")
+      fprintf fmt (protect_on paren @@ curly_braces curly "Cons @[%a@] @[%a@]")
         (pp_atom ~comma_tuple ~paren:true ~curly:false) h
-        (pp_atom ~comma_tuple ~paren:false ~curly:false) t
+        (pp_atom ~comma_tuple ~paren:true ~curly:false) t
   (* standard constructors *)
-  | CACons (c, []) -> fprintf fmt (curly_braces curly "%s") c.id_name (* TODO *)
-  | CACons (c, [a]) ->
-      fprintf fmt (curly_braces curly "%s %a")
-        c.id_name
-        (pp_atom ~comma_tuple ~paren:false ~curly:false) a (* TODO *)
+  | CACons (c, []) -> fprintf fmt (curly_braces curly "%s") c.id_name
   | CACons (c, al) ->
       fprintf fmt (protect_on paren @@ curly_braces curly "%s @[%a@]")
         c.id_name
-        (pp_print_list ~pp_sep:pp_space (pp_atom ~paren:true ~curly:false)) al (* TODO *)
+        (pp_print_list ~pp_sep:pp_space (pp_atom ~paren:true ~curly:false)) al
   | CACast ({ catom_desc=CAId x; _ }, t) ->
       fprintf fmt (protect_on paren @@ curly_braces curly "@[%s: %a@]")
         x.id_name pp_pty t

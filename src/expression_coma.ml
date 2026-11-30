@@ -757,9 +757,12 @@ let constructors_of_type_name s =
     { ptyp_desc = Ptyp_constr ({ txt = lid; loc = Location.none }, []);
       ptyp_loc = Location.none; ptyp_loc_stack = []; ptyp_attributes = [] } in
   match (expand t).ptyp_desc with
-  | Ptyp_constr ({ txt = Longident.Lident "list"; _ }, _) -> Some [ "[]"; "::" ]
   | Ptyp_constr ({ txt; _ }, _) ->
-      Hashtbl.find_opt variant_constructors (string_of_longident txt)
+      let s = string_of_longident txt in
+      (match Hashtbl.find_opt variant_constructors s, txt with
+       | Some cs, _ -> Some cs
+       | None, Longident.Lident "list" -> Some [ "[]"; "::" ]
+       | None, _ -> None)
   | _ -> None
 
 (* Maps exception names -> their argument types *)
