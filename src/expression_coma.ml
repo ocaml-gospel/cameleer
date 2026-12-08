@@ -1568,6 +1568,22 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let k = KExpr0 k in
       expr ~etype:tyunit e1 k
 
+  | Sexp_while (e1, e2, Some { loop_invariant = (_ :: _) as inv; _ }) ->
+      let loc1 = location e1.spexp_loc in
+      let id_loop = gen_kid ~prefix:"loop" () in
+      let call_loop = mk_expr ~loc (EApp (mk_callable ~loc (CId id_loop), [], [])) in
+      let z = gen_id ~prefix:"b" () in
+      let step = mk_expr ~loc @@
+        EIf (mk_atom (AId z),
+             mk_expr @@ expr ~etype:tyunit e2 (KExpr0 call_loop),
+             mk_expr (callk [atom_unit])) in
+      let test = mk_expr ~loc:loc1 @@
+        expr ~etype:tybool e1 (KExpr (mk_callable (CFun ([ z, tybool ], [], step)))) in
+      let inv = List.map (fun t -> fst (extract_old t)) inv in (* drop the ! *)
+      ELetK (id_loop, [], [],
+             mk_expr ~loc @@ EAssert (inv, mk_expr ~loc @@ EHide test),
+             call_loop)
+
   | Sexp_while (e1, e2, _spec) ->
       let loc1 = location e1.spexp_loc in
       let id_loop = gen_kid ~prefix:"i" () in
@@ -1594,7 +1610,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                   mk_expr (callk [atom_unit])),
              cloop)
 
-  | Sexp_for (pat, expr_lower, expr_higher, flag, expr_body, _spec) ->
+  | Sexp_for (pat, expr_lower, expr_higher, flag, expr_body, spec) ->
       let loc1 = location expr_lower.spexp_loc in
       (* let loc2 = location expr_higher.spexp_loc in *)
       let id_loop = gen_kid ~prefix:"loop" () in
@@ -1603,22 +1619,26 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let lo_a = atom_of_sexpr expr_lower in
       let hi_a = atom_of_sexpr expr_higher in
       let lo_t = term_of_atomic_sexpr expr_lower in
-      let hi_t = term_of_atomic_sexpr expr_higher in
       let r_t  = mk_preid_term ~loc:pat.ppat_loc r.id_name in
       let cmp_op, step_op = match flag with
         | Upto   -> OPLe, OPAdd
         | Downto -> OPGe, OPMinus in
+      let user_invariant = match spec with
+        | Some { loop_invariant; _ } ->
+            List.map (fun t -> fst (extract_old t)) loop_invariant
+        | None -> [] in
       let invariant =
-        match flag with
-        | Upto   -> [ mk_le_term ~loc:expr_lower.spexp_loc lo_t r_t ]
-        | Downto -> [ mk_le_term ~loc:expr_higher.spexp_loc hi_t r_t ] in
+        (match flag with
+         | Upto   -> mk_le_term ~loc:expr_lower.spexp_loc lo_t r_t
+         | Downto -> mk_le_term ~loc:expr_lower.spexp_loc r_t lo_t)
+        :: user_invariant in
       let cond = (* Decides if there's more iterations or not *)
         mk_atom ~loc (ABinop (mk_atom ~loc (AId r), cmp_op, mk_atom ~loc (AId hi))) in
       let next_r = (* Computes the next value of the loop variable *)
         mk_atom ~loc (ABinop (mk_atom ~loc (AId r), step_op, mk_atom ~loc (atom_num 1))) in
-      let recurse = (* The recursive call to the loop, loop {r+1} {hi} *)
+      let recurse = (* The recursive call to the loop, loop {r+1} *)
        mk_expr ~loc:loc1 @@
-        EApp (mk_callable ~loc (CId id_loop), [next_r; mk_atom ~loc (AId hi)], []) in
+        EApp (mk_callable ~loc (CId id_loop), [next_r], []) in
       let next_k = KExpr0 recurse in
       let cont_body = (* barrier hiding the loop body and its recursive call *)
         mk_expr ~loc @@ EHide (
@@ -1627,8 +1647,15 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let loop_body =
         mk_expr ~loc @@ EAssert (invariant,
           mk_expr ~loc @@ EIf (cond, cont_body, mk_expr ~loc @@ callk [atom_unit])) in
-      ELetK (id_loop, [(r, tyint); (hi, tyint)], [], loop_body,
-             mk_expr ~loc @@ EApp (mk_callable ~loc (CId id_loop), [lo_a; hi_a], []))
+      (* the upper bound is evaluated once, before the loop, and bound to
+         [hi] outside the loop handler, so that the invariant and the
+         exit can use its value *)
+      let kid = gen_kid () in
+      let loop = mk_expr ~loc @@
+        ELetK (id_loop, [(r, tyint)], [], loop_body,
+               mk_expr ~loc @@ EApp (mk_callable ~loc (CId id_loop), [lo_a], [])) in
+      ELetK (kid, [(hi, tyint)], [], loop,
+             mk_expr ~loc @@ EApp (mk_callable ~loc (CId kid), [hi_a], []))
 
   | Sexp_fun (_, _, _pat, _e1, _spec) -> failwith "not implemented"
 
