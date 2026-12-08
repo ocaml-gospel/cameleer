@@ -1,0 +1,18 @@
+(* shapes version: 6 *)
+t
+empty_shape
+a=a+V1c1V0INa<=a+V2c1a-V0c1Aa=a+V1c1a+V2c1Aa<=c0a+V2c1Ia<=V2a-V0c1Ia=V1V2Aa<=c0V2FAa=c0V0INa<=c0a-V0c1Aa<=c0c0Ia>=V0c0F
+a=a+V1c1V0INa>=a-V2c1c1Aa=a+V1c1a-V0a-V2c1Aa<=a-V2c1V0Ia>=V2c1Ia=V1a-V0V2Aa<=V2V0FAa=c0V0INa>=V0c1Aa=c0a-V0V0Aa<=V0V0Ia>=V0c0F
+a=V1V0INa<V2V0Aa=a+V1c1a+V2c1Aa<=a+V2c1V0Aa<=c0a+V2c1Ia<V2V0Ia=V1V2Aa<=V2V0Aa<=c0V2FAa<=c0V0Aa<=c0c0Ia>=V0c0F
+a=afibc0c0
+a=afibc1c1
+a=afibV0a+afiba-V0c1afiba-V0c2Ia>=V0c2F
+a=V3afibV1INa<=a+V4c1a-V1c1Aa=a+V3V2afiba+a+V4c1c1Aa=V3afiba+V4c1Aa<=c0a+V4c1Ia<=V4a-V1c1Ia=V3afiba+V4c1Aa=V2afibV4Aa<=c0V4FAa=c0afibV1INa<=c0a-V1c1Aa=c1afiba+c0c1Aa=c0afibc0Aa<=c0c0Ia>=V1c0F
+
+6d22e6eee8713c6243a9211fa880ae3b 1H0
+6d22e6eee8713c6243a9211fa880ae3b 1H0
+6d22e6eee8713c6243a9211fa880ae3b 1H0
+b35562c5275252f5ccdd8c6e0885d1b9 1H2
+3b3a0ec146a1aec345b31984d9a169e3 1H3
+fd2fffcaa8a79db3013ad5c75ab63d89 1H4
+a22f20c47fc6e4928adecbc845266f79 1H8H7H6H5
