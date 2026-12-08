@@ -1111,10 +1111,10 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       begin match normalize_kont k with
       | KName k -> EIf (a, exp e2 k , e3 k)
       | KExpr k ->
-          let z   = gen_id ~prefix:"b" () in
+          let z   = gen_id ~prefix:(mk_prefix etype) () in
           let kid = gen_kid () in
           let e2  = exp e2 kid in
-          ELetK (kid, [(z,tybool)], [],
+          ELetK (kid, [(z, etype)], [],
                        mk_expr @@ EApp (k, [mk_atom @@ AId z], []),
                        mk_expr @@ EIf (a, e2, e3 kid))
       | KExpr0 _ -> assert false
