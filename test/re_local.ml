@@ -115,7 +115,7 @@ type ckt =
 
 exception Exit
 
-let accept (r: re) (s: word) : bool =
+let accept (r0: re) (s: word) : bool =
   let (n: int) = len s in
   let rec (a: re -> int -> ckt -> (int -> unit) -> unit) =
     (fun (r: re) (i: int) ((ck: ckt) [@ghost])
@@ -123,7 +123,8 @@ let accept (r: re) (s: word) : bool =
            [@gospel "u = k j
                      requires mem s[i..j] r
                      requires i <= j <= n
-                     ensures  not exec_ck ck s j"]) ->
+                     ensures  not exec_ck ck s j
+                     raises   Exit -> mem s r0"]) ->
       match (r: re) with
       | Empty -> ()
       | Epsilon -> k i
@@ -144,13 +145,14 @@ let accept (r: re) (s: word) : bool =
           k i;
           a r1 i ck2 k2)
     [@gospel "requires 0 <= i <= n
-              ensures  not exec_ck (CCat r ck) s i"]
+              ensures  not exec_ck (CCat r ck) s i
+              raises   Exit -> mem s r0"]
   in
   let ((ck: ckt) [@ghost]) = CInit n in
   try
     let (k: int -> unit) = fun (j: int) -> if j = n then raise Exit in
-    a r 0 ck k;
+    a r0 0 ck k;
     false
   with Exit -> true
 (*@ requires true
-    ensures  result <-> mem s r *)
+    ensures  result <-> mem s r0 *)

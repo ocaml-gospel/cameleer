@@ -366,17 +366,27 @@ let rec fun_params e =
 (** Kind of a function parameter:
     a functional parameter becomes a continuation parameter,
     a ghost parameter can only receive ghost-compatible arguments. *)
-type param_kind = { functional : bool; ghost : bool }
+type param_kind = { functional : bool; ghost : bool;
+                    xposts : U.xpost list }
 
-let data_param = { functional = false; ghost = false }
+let data_param = { functional = false; ghost = false; xposts = [] }
 
-let param_kind pat =
+let param_kind pat (s: U.fun_spec option) =
   let functional = match snd (get_pattern_id pat) with
     | Some { ptyp_desc = Ptyp_arrow _; _ } -> true
     | _ -> false in
-  { functional; ghost = pattern_is_ghost pat }
+  let xposts = match s with
+    | Some s when functional -> s.fun_xpost
+    | _ -> [] in
+  { functional; ghost = pattern_is_ghost pat; xposts }
 
-let param_kinds e = List.map param_kind (fun_params e)
+(* [s] is the contract of the parameter, unless it is the one of the [fun] *)
+let param_spec e s = if e.Uast.spexp_spec = None then s else None
+
+let rec param_kinds e = match e.Uast.spexp_desc with
+  | Sexp_fun (_, None, p, e', s) ->
+      param_kind p (param_spec e s) :: param_kinds e'
+  | _ -> []
 
                     (* fname → param_kind list *)
 let fun_param_kinds : (string, param_kind list) Hashtbl.t = Hashtbl.create 32
@@ -385,6 +395,7 @@ let collect_params e0 =
   let rec loop (accd, acck) e =
     match e.Uast.spexp_desc with
     | Sexp_fun (_, None, pat, e', s) ->
+        let s = param_spec e s in
         let name, pty = get_pattern_id pat in
         begin match pty with
         | Some ({ ptyp_desc = Ptyp_arrow _; _ } as tarr) ->
@@ -768,12 +779,23 @@ let constructors_of_type_name s =
 (* Maps exception names -> their argument types *)
 let exn_type_hmap : (string, Ppxlib.core_type option) Hashtbl.t = Hashtbl.create 16
 
+let raise_set (xposts: U.xpost list) =
+  List.fold_left (fun acc (_, l) -> List.fold_left (fun acc (q, _) ->
+      let e = match q with Uast.Qpreid p | Uast.Qdot (_, p) -> p.Uast.Preid.pid_str in
+      S.add (mk_raise_name e) acc) acc l) S.empty xposts
+
 (** Computes the set of exceptions that can escape expression [e]. *)
 let mayraise e =
   let rec loop acc e =
     match e.Uast.spexp_desc with
     (* {1 expr} *)
-    | Sexp_fun (_,_,_,e,_)
+    | Sexp_fun (_, _, p, e', s) ->
+        let name = (fst (get_pattern_id p)).id_name in
+        Hashtbl.add raisable_hmap name
+          (raise_set (param_kind p (param_spec e s)).xposts);
+        let acc = loop acc e' in
+        Hashtbl.remove raisable_hmap name;
+        acc
     | Sexp_field (e, _) | Sexp_constraint (e, _) | Sexp_variant (_, Some e)
     | Sexp_send (e, _) | Sexp_setinstvar (_, e) | Sexp_assert e
     | Sexp_lazy e | Sexp_poly (e, _) | Sexp_newtype (_, e)
@@ -797,9 +819,19 @@ let mayraise e =
         acc
     (* {special cases} *)
     | Sexp_let (_, el, e) ->
+        let funs, vals = List.partition (fun (vb: Uast.s_value_binding) ->
+          match vb.spvb_expr.spexp_desc, vb.spvb_pat.ppat_desc with
+          | Sexp_fun _, _
+          | _, Ppat_constraint (_, { ptyp_desc = Ptyp_arrow _; _ }) -> true
+          | _ -> false) el in
+        let name Uast.{spvb_pat; _} = (fst (get_pattern_id spvb_pat)).id_name in
         let acc2 = List.fold_left
-          (fun acc Uast.{spvb_expr=e;_} -> loop acc e) acc el in
-        loop acc2 e
+          (fun acc Uast.{spvb_expr=e;_} -> loop acc e) acc vals in
+        List.iter (fun (vb: Uast.s_value_binding) ->
+          Hashtbl.add raisable_hmap (name vb) (loop S.empty vb.spvb_expr)) funs;
+        let acc2 = loop acc2 e in
+        List.iter (fun vb -> Hashtbl.remove raisable_hmap (name vb)) funs;
+        acc2
     | Sexp_apply (e, [ (_, arg) ]) when is_raise e.spexp_desc ->
         (* raise E x -->  adds "raise_E" to the set *)
         let a = atom_of_sexpr arg in
@@ -1200,23 +1232,28 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
         | _ -> None in
       begin match local_fun with
       | Some (ret, (params, kparams, kinds, pexp)) ->
+          let kparams = add_raise_handlers kparams kinds in
           let loc1 = location pexp.spexp_loc in
           let loc2 = location e2.spexp_loc in
           let retkid = gen_kid () in
           (* the spec can be:
             - a comment [(*@ ... *)] comment on the declaration ([let])
               - an attribute [[@gospel "..."]] on the [fun] *)
-          let vspec = match svb.spvb_vspec, svb.spvb_expr.spexp_desc with
+          let vspec = match svb.spvb_vspec, svb.spvb_expr.spexp_spec with
             | (Some _ as s), _ -> s
-            | None, Sexp_fun (_, _, _, _, Some (fs : U.fun_spec)) ->
+            | None, Some (fs : U.fun_spec) ->
                 Some U.{ sp_header = fs.fun_header;
                          sp_pre = fs.fun_req; sp_post = fs.fun_ens;
                          sp_variant = fs.fun_variant;
                          sp_diverge = false; sp_pure = false;
                          sp_text = fs.fun_text; sp_loc = fs.fun_loc ;
-                         sp_xpost = []; sp_checks = []; sp_writes = [];
+                         sp_xpost = fs.fun_xpost; sp_checks = []; sp_writes = [];
                          sp_consumes = [];  sp_equiv = []; }
             | None, _ -> None in
+          let raises = mayraise pexp in
+          let sl = raise_konts raises
+              (match vspec with Some sp -> sp.sp_xpost | None -> []) in
+          Hashtbl.add raisable_hmap id.id_name raises;
           let spec = Option.map (fun (sp : U.val_spec) ->
             (* references = coma variables: drop the [!] *)
             let strip = List.map (fun t -> fst (extract_old t)) in
@@ -1234,6 +1271,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
           if rflag = Recursive then Hashtbl.add fun_param_kinds id.id_name kinds;
           let bodyk = mk_expr ~loc:loc1 @@ expr pexp (KName retkid) in
           if rflag = Recursive then Hashtbl.remove fun_param_kinds id.id_name;
+          List.iter (fun kp -> Hashtbl.remove raisable_hmap kp.kont_id.id_name) kparams;
           let bodyk = match spec with
             | Some _ ->
                 mk_expr ~loc:loc1 @@ EAssert (pre_of_spec spec,
@@ -1246,7 +1284,8 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
           Hashtbl.add fun_param_kinds id.id_name kinds;
           let e2 = mk_expr ~loc:loc2 @@ expr ~etype e2 k in
           Hashtbl.remove fun_param_kinds id.id_name;
-          ELetK (id, params, kparams @ [kkk], bodyk, e2)
+          Hashtbl.remove raisable_hmap id.id_name;
+          ELetK (id, params, kparams @ (kkk :: sl), bodyk, e2)
       | None ->
           let e1 = svb.spvb_expr in
           let loc1 = location e1.spexp_loc in
@@ -1708,6 +1747,7 @@ and s_value_binding rec_flag (svb: Uast.s_value_binding) k =
      Let us ignore it, for now. *)
   ignore pty; (* TODO *)
   let params, kparams, kinds, pexp = collect_params svb.spvb_expr in
+  let kparams = add_raise_handlers kparams kinds in
   local_names := VARS.bound_in svb.spvb_expr;
   let () =
     VARS.binders params  ;
@@ -1742,57 +1782,10 @@ and s_value_binding rec_flag (svb: Uast.s_value_binding) k =
         List.map labelled_arg header.sp_hd_args in
   let s = mayraise pexp in
   let spec = svb.spvb_vspec in
-  let xpost_of_exn spec exn_name =
-    let string_of_uast_qualid = function
-      | Uast.Qpreid { pid_str; _ } -> pid_str
-      | Uast.Qdot (_, { pid_str; _ }) -> pid_str in
-    let rec id_and_type_args exn_name pat =
-      match pat.Uast.pat_desc with
-      | Uast.Pvar preid ->
-        let xpty = Hashtbl.find_opt exn_type_hmap exn_name |> Option.join in
-        let xpty = omap_pty xpty in
-        mk_id ~loc:(location preid.pid_loc) preid.pid_str, xpty
-      | Uast.Pwild ->
-        let id = gen_id ~prefix:"u" () in
-        let xpty = Hashtbl.find_opt exn_type_hmap exn_name |> Option.join in
-        let xpty = omap_pty xpty in
-        id, xpty
-      | Uast.Pcast (p, pty) ->
-        let id, _ = id_and_type_args exn_name p in
-        let pty = Uterm.pty pty in
-        id, Some pty
-      | _ -> gen_id (), None in
-    match spec with
-    | None -> None
-    | Some U.{ sp_xpost; _ } ->
-        List.find_map (fun (_loc, q_pat_t_list) ->
-          List.find_map (fun (qid, opt) ->
-            if mk_raise_name (string_of_uast_qualid qid) = exn_name then
-              Option.map (fun (pat, term) ->
-                let (id, pty) = id_and_type_args exn_name pat in
-                (id, pty, [term])) opt
-            else None
-          ) q_pat_t_list
-        ) sp_xpost in
   let arg_id = return_id_of_spec spec in
   let return_pty = get_type_expr pexp in
-  let sl = S.fold
-    (fun s acc ->
-      let has_args = Hashtbl.find_opt exn_type_hmap s |> Option.join |> Option.is_some in
-      let (kont_arg, pre) = match xpost_of_exn spec s with
-        | None ->
-            let xpty = try Hashtbl.find exn_type_hmap s with Not_found -> None in
-            if not has_args then [], [] else
-            [(gen_id (), omap_pty xpty)], []
-        | Some (id, pty, terms) ->
-            (if has_args then [(id, pty)] else []), terms in
-      { kont_id   = mk_id s;
-        kont_writes = [];
-        kont_arg;
-        kont_kont = [];
-        kont_pre  = pre }
-      :: acc)
-    s [] in
+  let sl = raise_konts s
+      (match spec with Some U.{ sp_xpost; _ } -> sp_xpost | None -> []) in
   let () = Hashtbl.add raisable_hmap id.id_name s in
   let old_names, spec =
     match spec with
@@ -1814,6 +1807,64 @@ and s_value_binding rec_flag (svb: Uast.s_value_binding) k =
   let expr_loc = location svb.Uast.spvb_expr.spexp_loc in
   let etype = return_pty in
   let body = mk_expr ~loc:expr_loc (expr ~etype pexp (KName k)) in
+  List.iter (fun kp -> Hashtbl.remove raisable_hmap kp.kont_id.id_name) kparams;
   let kont = mk_kont k [(arg_id, omap_pty return_pty)] spec in
   let pre = pre_of_spec spec in
   mk_decl (rec_flag, id, params, pre, old_bindings, kparams @ (kont :: sl), body)
+
+and raise_konts s sp_xpost =
+  let xpost_of_exn exn_name =
+    let string_of_uast_qualid = function
+      | Uast.Qpreid { pid_str; _ } -> pid_str
+      | Uast.Qdot (_, { pid_str; _ }) -> pid_str in
+    let rec id_and_type_args exn_name pat =
+      match pat.Uast.pat_desc with
+      | Uast.Pvar preid ->
+        let xpty = Hashtbl.find_opt exn_type_hmap exn_name |> Option.join in
+        let xpty = omap_pty xpty in
+        mk_id ~loc:(location preid.pid_loc) preid.pid_str, xpty
+      | Uast.Pwild ->
+        let id = gen_id ~prefix:"u" () in
+        let xpty = Hashtbl.find_opt exn_type_hmap exn_name |> Option.join in
+        let xpty = omap_pty xpty in
+        id, xpty
+      | Uast.Pcast (p, pty) ->
+        let id, _ = id_and_type_args exn_name p in
+        let pty = Uterm.pty pty in
+        id, Some pty
+      | _ -> gen_id (), None in
+    List.find_map (fun (_loc, q_pat_t_list) ->
+      List.find_map (fun (qid, opt) ->
+        if mk_raise_name (string_of_uast_qualid qid) = exn_name then
+          Option.map (fun (pat, term) ->
+            let (id, pty) = id_and_type_args exn_name pat in
+            (id, pty, [term])) opt
+        else None
+      ) q_pat_t_list
+    ) sp_xpost in
+  S.fold
+    (fun s acc ->
+      let has_args = Hashtbl.find_opt exn_type_hmap s |> Option.join |> Option.is_some in
+      let (kont_arg, pre) = match xpost_of_exn s with
+        | None ->
+            let xpty = try Hashtbl.find exn_type_hmap s with Not_found -> None in
+            if not has_args then [], [] else
+            [(gen_id (), omap_pty xpty)], []
+        | Some (id, pty, terms) ->
+            (if has_args then [(id, pty)] else []), terms in
+      { kont_id   = mk_id s;
+        kont_writes = [];
+        kont_arg;
+        kont_kont = [];
+        kont_pre  = pre }
+      :: acc)
+    s []
+
+(* one outcome per [raises] clause of a functional parameter *)
+and add_raise_handlers kparams kinds =
+  let kinds = List.filter (fun k -> k.functional) kinds in
+  List.map2 (fun kp k ->
+    let s = raise_set k.xposts in
+    Hashtbl.add raisable_hmap kp.kont_id.id_name s;
+    { kp with kont_kont = kp.kont_kont @ raise_konts s k.xposts })
+    kparams kinds
