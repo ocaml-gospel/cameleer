@@ -91,11 +91,11 @@ let merge (h1: heap_type) (h2: heap_type) : heap_type =
   match (h1 : heap_type), (h2 : heap_type) with
   | E, _ -> h2
   | _, E -> h1
-  | (T (x1, t1), T (x2, t2))
-    [@gospel "requires heap h1 && heap h2
-              ensures  heap result
-              ensures  forall x. occ x result = occ x h1 + occ x h2
-              ensures  size result = size h1 + size h2"] ->
+  | T (x1, t1), T (x2, t2) ->
+      (*@ requires heap h1 && heap h2
+          ensures  heap result
+          ensures  forall x. occ x result = occ x h1 + occ x h2
+          ensures  size result = size h1 + size h2 *)
       if x1 < x2 then
         let (o1: tree) = Node (t2, x2, t1) in T (x1, o1)
       else
@@ -113,11 +113,11 @@ let rec merge_pairs (t: tree) : heap_type =
   match (t: tree) with
   | Empty -> E
   | Node (l, x, Empty) -> T (x, l)
-  | Node (l, x, Node (l2, y, r2))
-    [@gospel "requires heap_tree t
-              ensures  heap result
-              ensures  forall e. occ e result = tree_occ e t
-              ensures  size result = tree_size t"] ->
+  | Node (l, x, Node (l2, y, r2)) ->
+      (*@ requires heap_tree t
+          ensures  heap result
+          ensures  forall e. occ e result = tree_occ e t
+          ensures  size result = tree_size t *)
       let (h1: heap_type) = T (x, l) in
       let (h2: heap_type) = T (y, l2) in
       let (mp: heap_type) = merge_pairs r2 in

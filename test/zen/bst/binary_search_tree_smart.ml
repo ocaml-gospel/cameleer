@@ -39,9 +39,9 @@ let singleton (x: elt) : elt tree =
 let rec mem (x: elt) (t: elt tree) : bool =
   match (t: elt tree) with
   | Empty -> false
-  | Node (l, v, r)
-    [@gospel "requires bst t
-              ensures  result <-> mem x t"] ->
+  | Node (l, v, r) ->
+      (*@ requires bst t
+          ensures  result <-> mem x t *)
       x = v || if x < v then mem x l
                else mem x r
 
@@ -68,12 +68,12 @@ let rec mem (x: elt) (t: elt tree) : bool =
 let rec remove_min (t: elt tree) : elt tree =
   match (t: elt tree) with
   | Empty -> assert false
-  | Node (l, v, r)
-    [@gospel "requires bst t
-              ensures  not (mem (minimum t) result)
-              ensures  forall e. e <> minimum t -> mem e result = mem e t
-              ensures  size result = size t - 1
-              ensures  bst result"] ->
+  | Node (l, v, r) ->
+      (*@ requires bst t
+          ensures  not (mem (minimum t) result)
+          ensures  forall e. e <> minimum t -> mem e result = mem e t
+          ensures  size result = size t - 1
+          ensures  bst result *)
       if l = Empty then r else
       let (o: elt tree) = remove_min l in
       Node (o, v, r)
@@ -81,19 +81,19 @@ let rec remove_min (t: elt tree) : elt tree =
 let rec get_min (t: elt tree) : elt =
   match (t: elt tree) with
   | Empty -> assert false
-  | Node (l, v, _)
-    [@gospel "requires bst t
-              ensures  result = minimum t"] ->
+  | Node (l, v, _) ->
+      (*@ requires bst t
+          ensures  result = minimum t *)
       if l = Empty then v else
       get_min l
 
 let rec union (src : elt tree) (dst : elt tree) : elt tree =
   match (src : elt tree) with
   | Empty -> dst
-  | Node (l, v, r)
-    [@gospel "requires bst dst
-              ensures  forall e. mem e result <-> mem e src || mem e dst
-              ensures  bst result"] ->
+  | Node (l, v, r) ->
+      (*@ requires bst dst
+          ensures  forall e. mem e result <-> mem e src || mem e dst
+          ensures  bst result *)
       let (dst1 : elt tree) = union l dst in
       let (dst2 : elt tree) = insert v dst1 in
       union r dst2
@@ -101,10 +101,10 @@ let rec union (src : elt tree) (dst : elt tree) : elt tree =
 let rec inter (t1 : elt tree) (t2 : elt tree) : elt tree =
   match (t1 : elt tree) with
   | Empty -> Empty
-  | Node (l, v, r)
-    [@gospel "requires bst t1 && bst t2
-              ensures forall e. mem e result <-> mem e t1 && mem e t2
-              ensures bst result"] ->
+  | Node (l, v, r) ->
+      (*@ requires bst t1 && bst t2
+          ensures forall e. mem e result <-> mem e t1 && mem e t2
+          ensures bst result *)
       let (l : elt tree) = inter l t2 in
       let (r : elt tree) = inter r t2 in
       if mem v t2 then Node (l, v, r)
@@ -113,10 +113,10 @@ let rec inter (t1 : elt tree) (t2 : elt tree) : elt tree =
 let rec diff (t1 : elt tree) (t2 : elt tree) : elt tree =
   match (t1 : elt tree) with
   | Empty -> Empty
-  | Node (l, v, r)
-    [@gospel "requires bst t1 && bst t2
-              ensures forall e. mem e result <-> mem e t1 && not (mem e t2)
-              ensures bst result"] ->
+  | Node (l, v, r) ->
+      (*@ requires bst t1 && bst t2
+          ensures forall e. mem e result <-> mem e t1 && not (mem e t2)
+          ensures bst result *)
       let (l : elt tree) = diff l t2 in
       let (r : elt tree) = diff r t2 in
       if mem v t2 then union l r
@@ -125,11 +125,11 @@ let rec diff (t1 : elt tree) (t2 : elt tree) : elt tree =
 let rec remove (x: elt) (t: elt tree) : elt tree =
   match (t: elt tree) with
   | Empty -> Empty
-  | Node (l, v, r)
-    [@gospel "requires bst t
-              ensures  forall e. e <> x -> mem e result = mem e t
-              ensures  not (mem x result)
-              ensures  bst result"] ->
+  | Node (l, v, r) ->
+      (*@ requires bst t
+          ensures  forall e. e <> x -> mem e result = mem e t
+          ensures  not (mem x result)
+          ensures  bst result *)
       if x = v then
         if r = Empty then l else
         let (o1: elt tree) = remove_min r in
@@ -156,10 +156,10 @@ let rec pop_all (t : elt tree) : elt list =
 let rec of_list (l : elt list) : elt tree =
   match (l : elt list) with
   | ([] : elt list) -> Empty
-  | (x : elt) :: (ll : elt list)
-    [@gospel "requires true
-              ensures  forall e. mem e result <-> LM.mem e l
-              ensures  bst result"] ->
+  | (x : elt) :: (ll : elt list) ->
+      (*@ requires true
+          ensures  forall e. mem e result <-> LM.mem e l
+          ensures  bst result *)
       let (t : elt tree) = of_list ll in
       insert x t
 

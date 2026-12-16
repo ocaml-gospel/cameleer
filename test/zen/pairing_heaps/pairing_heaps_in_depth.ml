@@ -109,11 +109,11 @@ let rec merge_pairs (t: tree) : heap_type =
   match (t: tree) with
   | Empty -> E
   | Node (l, x, Empty) -> T (x, l)
-  | Node (l, x, Node (l2, y, r2))
-    [@gospel "requires heap_tree t
-              ensures  heap result
-              ensures  forall e. occ e result = tree_occ e t
-              ensures  size result = tree_size t"] ->
+  | Node (l, x, Node (l2, y, r2)) ->
+      (*@ requires heap_tree t
+          ensures  heap result
+          ensures  forall e. occ e result = tree_occ e t
+          ensures  size result = tree_size t *)
       let (h1: heap_type) = T (x, l) in
       let (h2: heap_type) = T (y, l2) in
       let (mp: heap_type) = merge_pairs r2 in

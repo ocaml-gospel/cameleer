@@ -120,11 +120,11 @@ type tree = Leaf | Node of color * tree * key * value * tree
 let rec find (t : tree) (k : key) : value option =
   match (t: tree) with
   | Leaf -> None
-  | Node (_, l, k', v, r)
-    [@gospel "requires bst t
-              ensures match result with
-                  | None -> forall v : value. not (memt t k v)
-                  | Some res -> memt t k res"] ->
+  | Node (_, l, k', v, r) ->
+      (*@ requires bst t
+          ensures match result with
+            | None -> forall v : value. not (memt t k v)
+            | Some res -> memt t k res *)
       if k = k' then Some v
       else if k < k' then find l k
       else find r k
@@ -173,15 +173,15 @@ let rbalance (l : tree) (k : key) (v : value) (r : tree) : tree =
 let rec insert (t : tree) (k : key) (v : value) : tree =
   match (t: tree) with
   | Leaf -> Node (Red, Leaf, k, v, Leaf)
-  | Node (cl, l, k', v', r)
-    [@gospel "requires bst t
-              requires exists n: int. rbtree n t
-              ensures bst result
-              ensures forall n : int. rbtree n t -> almost_rbtree n result
-              ensures forall n : int. rbtree n t -> is_not_red t -> rbtree n result
-              ensures memt result k v
-              ensures forall k':key, v':value.
-                          memt result k' v' <-> if k' = k then v' = v else memt t k' v'"] ->
+  | Node (cl, l, k', v', r) ->
+      (*@ requires bst t
+          requires exists n: int. rbtree n t
+          ensures bst result
+          ensures forall n : int. rbtree n t -> almost_rbtree n result
+          ensures forall n : int. rbtree n t -> is_not_red t -> rbtree n result
+          ensures memt result k v
+          ensures forall k':key, v':value.
+            memt result k' v' <-> if k' = k then v' = v else memt t k' v' *)
       begin match (cl:color) with
       | Red ->
           if k < k' then

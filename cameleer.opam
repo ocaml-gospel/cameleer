@@ -36,5 +36,5 @@ conflicts: [
 ]
 
 pin-depends: [
-  "gospel.dev" "git+https://github.com/ocaml-gospel/gospel.git#ce3d181a6bbd4e5f92e30f2812927ca169b54596"
+  "gospel.dev" "git+https://github.com/ocaml-gospel/gospel.git#b14e170c89e41bccb7cb2e843979b1c3bbe81816"
 ]

@@ -9,11 +9,14 @@ type tree = E | N of tree * tree
 
 let f (t: tree) : int =
   match (t: tree) with
-  | N (E, r)
-    [@gospel {| requires p1 1
-                ensures  q1 2 |}]   -> 1
-  | E [@gospel {| requires p2 3
-                  ensures  q2 4 |}] -> 2
+  | N (E, r) ->
+      (*@ requires p1 1
+          ensures  q1 2 *)
+      1
+  | E ->
+      (*@ requires p2 3
+          ensures  q2 4 *)
+      2
   | N (_, _) -> 3
   | _ -> 30
 (*@ r = f t

@@ -269,6 +269,10 @@ let labelled_arg = function
   | Lnamed p
   | Lghost (p, _) -> preid p
 
+let result_id (s: Uast.fun_spec) = match s.fun_header with
+  | Some { sp_hd_ret = [r]; _ } -> labelled_arg r
+  | _ -> mk_id "result"
+
 let constant_int = function
   | Pconst_integer (s, _) ->
       if s.[0] = '-' then
@@ -1127,7 +1131,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
             let kid = gen_kid () in
             let ckid = mk_callable (CId k) in
             let e = expr_opt e kid in
-            let result = mk_id "result" in
+            let result = result_id spec in
             let aresult = mk_atom (AId result) in
             mk_expr @@
               ELetK (kid, [(result, etype)], [],
@@ -1159,7 +1163,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
             let kid = gen_kid () in
             let ckid = mk_callable (CId k) in
             let e = expr_opt e kid in
-            let result = mk_id "result" in
+            let result = result_id spec in
             let aresult = mk_atom (AId result) in
             mk_expr @@
               ELetK (kid, [(result, etype)], [],
@@ -1360,7 +1364,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
               let kid2 = gen_kid () in
               let ckid = mk_callable (CId kid) in
               let e = expr_opt spc_rhs kid2 in
-              let result = mk_id "result" in
+              let result = result_id spec in
               let aresult = mk_atom (AId result) in
               let loc = location spc_rhs.spexp_loc in
               mk_expr @@
@@ -1504,7 +1508,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                 let kid = gen_kid () in
                 let ckid = mk_callable (CId k) in
                 let e = expr_opt spc_rhs kid in
-                let result = mk_id "result" in
+                let result = result_id spec in
                 let aresult = mk_atom (AId result) in
                 mk_expr @@
                   ELetK (kid, [(result, etype)], [],
@@ -1539,7 +1543,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                 let kid = gen_kid () in
                 let ckid = mk_callable (CId k) in
                 let e = expr_opt spc_rhs kid in
-                let result = mk_id "result" in
+                let result = result_id spec in
                 let aresult = mk_atom (AId result) in
                 let loc = location spc_rhs.spexp_loc in
                 mk_expr @@

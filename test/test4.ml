@@ -7,12 +7,15 @@ let o (x:int):int = 10
 
 let f (x: t) (n: int) : int =
   match (x: t) with
-  | A i
-        [@gospel {| requires 0 < i
-                    requires i < n
-                    ensures  0 < result < n |}] -> n - i
-  | B   [@gospel {| requires n <> 1
-                    ensures  result >= 10 |}] -> o 1
+  | A i ->
+      (*@ requires 0 < i
+          requires i < n
+          ensures  0 < result < n *)
+      n - i
+  | B ->
+      (*@ requires n <> 1
+          ensures  result >= 10 *)
+      o 1
   | C -> -1
 (*@ r = f x y
       requires n > 0

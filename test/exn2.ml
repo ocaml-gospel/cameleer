@@ -26,9 +26,11 @@ let main2 (default: int) (l: list) : int =
   try 
     hd l
   with 
-    | Empty [@gospel 
-    {|requires non_neg l && default >= 0
-    ensures result >= 0|}] -> default
-    | H z [@gospel 
-    {|requires non_neg l && default >= 0
-    ensures result >= 0|}] -> 2
+    | Empty ->
+        (*@ requires non_neg l && default >= 0
+            ensures result >= 0 *)
+        default
+    | H z ->
+        (*@ requires non_neg l && default >= 0
+            ensures result >= 0 *)
+        2

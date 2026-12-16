@@ -121,14 +121,14 @@ let empty: tree = Leaf
 let rec find (t : tree) (k : key) : value option =
   match (t: tree) with
   | Leaf -> None
-  | Node (_, l, k', v, r)
-    [@gospel "requires bst t
-              ensures match result with
-                  | None -> forall v : value. not (memt t k v)
-                  | Some res -> memt t k res"]
-    -> if k = k' then Some v
-       else if k < k' then find l k
-       else find r k
+  | Node (_, l, k', v, r) ->
+      (*@ requires bst t
+          ensures match result with
+            | None -> forall v : value. not (memt t k v)
+            | Some res -> memt t k res *)
+      if k = k' then Some v
+      else if k < k' then find l k
+      else find r k
 
 (*@ predicate almost_rbtree (n : int) (t : tree) =
     match t with
@@ -188,8 +188,8 @@ let rbalance (l: tree) (k: key) (v: value) (r: tree) : tree =
 let rec insert (t : tree) (k : key) (v : value) : tree =
   match (t: tree) with
   | Leaf -> Node (Red, Leaf, k, v, Leaf)
-  | Node (c, l, k', v', r)
-    [@gospel "ensures  forall n. rbtree n t -> almost_rbtree n result"] ->
+  | Node (c, l, k', v', r) ->
+      (*@ ensures  forall n. rbtree n t -> almost_rbtree n result *)
       begin match (c: color) with
       | Red ->
           if k < k' then
