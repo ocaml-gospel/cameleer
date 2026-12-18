@@ -27,6 +27,26 @@
  <goal name="vc_fibonacci" proved="true">
  <proof prover="0"><result status="valid" time="0.018343" steps="185"/></proof>
  </goal>
+ <goal name="vc_sum_n" proved="true">
+ <proof prover="0"><result status="valid" time="0.014576" steps="118"/></proof>
+ <transf name="split_vc" proved="true" >
+  <goal name="vc_sum_n.0" proved="true">
+  <proof prover="0"><result status="valid" time="0.015011" steps="20"/></proof>
+  </goal>
+  <goal name="vc_sum_n.1" proved="true">
+  <proof prover="0"><result status="valid" time="0.011295" steps="24"/></proof>
+  </goal>
+  <goal name="vc_sum_n.2" proved="true">
+  <proof prover="0"><result status="valid" time="0.016622" steps="26"/></proof>
+  </goal>
+  <goal name="vc_sum_n.3" proved="true">
+  <proof prover="0"><result status="valid" time="0.021237" steps="39"/></proof>
+  </goal>
+ </transf>
+ </goal>
 </theory>
+</file>
+<file format="ocaml" proved="true">
+<path name=".."/><path name="loops_inv.ml"/>
 </file>
 </why3session>

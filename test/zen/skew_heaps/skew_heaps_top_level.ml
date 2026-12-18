@@ -44,6 +44,15 @@ let empty: int tree = (Empty: int tree)
       ensures size r = 0
       ensures forall e. not (mem e r) *)
 
+let singleton (x: int) : int tree =
+  let (e: int tree) = empty in
+  Node (e, x, e)
+(*@ r = singleton x
+      ensures heap r
+      ensures size r = 1
+      ensures occ x r = 1
+      ensures forall y. y <> x -> occ y r = 0 *)
+
 let rec merge (t1: int tree) (t2: int tree) : int tree =
   match (t1 : elt tree), (t2 : elt tree) with
   | Empty, _ -> t2
@@ -61,7 +70,8 @@ let rec merge (t1: int tree) (t2: int tree) : int tree =
     ensures  size result = size t1 + size t2 *)
 
 let add (x: int) (t: int tree) : int tree =
-  merge (Node (Empty, x, Empty)) t
+  let (t' : elt tree) = singleton x in
+  merge t' t
 (*@ requires heap t
     ensures  heap result
     ensures  size result = size t + 1

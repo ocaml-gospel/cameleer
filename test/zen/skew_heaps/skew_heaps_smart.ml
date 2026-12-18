@@ -40,6 +40,10 @@ type elt = int
 
 let empty: int tree = (Empty: int tree)
 
+let singleton (x: int) : int tree =
+  let (e: int tree) = empty in
+  Node (e, x, e)
+
 let rec merge (t1: int tree) (t2: int tree) : int tree =
   match (t1 : elt tree), (t2 : elt tree) with
   | Empty, _ -> t2
@@ -57,7 +61,8 @@ let rec merge (t1: int tree) (t2: int tree) : int tree =
     ensures  size result = size t1 + size t2 *)
 
 let add (x: int) (t: int tree) : int tree =
-  merge (Node (Empty, x, Empty)) t
+  let (t' : elt tree) = singleton x in
+  merge t' t
 
 let remove_min (t: int tree) : int tree =
   match (t : elt tree) with

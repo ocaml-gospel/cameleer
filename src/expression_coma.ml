@@ -1533,6 +1533,10 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       end
 
   | Sexp_match (e, cases) ->
+      let sty = match e.spexp_desc with
+        | Sexp_constraint (_, ty) -> Some ty
+        | _ -> identify_fail e ~msg:"the matched expression must carry a \
+                                     type annotation" in
       let map k = List.map
         (fun Uast.{spc_lhs; spc_rhs; spc_spec; _} ->
           let ploc = location spc_lhs.ppat_loc in
@@ -1561,9 +1565,9 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
           let z = gen_id ~prefix ~loc () in
           let cases = map k in
           let kk = mk_callable @@
-              CFun ([z, etype],[],
-                    mk_expr @@ EMatch (mk_atom (AId z), cases)) in
-          expr e (KExpr kk)
+              CFun ([z, sty],[],
+                    mk_expr @@ EMatch (bind_cast sty (mk_atom (AId z)), cases)) in
+          expr ~etype:sty e (KExpr kk)
       | KExpr k ->
           let kid = gen_kid () in
           let z   = gen_id  () in
@@ -1572,12 +1576,11 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
           let az2 = mk_atom (AId z2) in
           let cases = map kid in
           let kk = mk_callable @@
-            (* TODO what is the type of [z]? -> the type of [e], what is the type of [e]? *)
-            CFun ([z, None], [],
+            CFun ([z, sty], [],
                   mk_expr @@ ELetK (kid, [(z2,etype)], [],
                     mk_expr @@ EApp (k, [az2], []),
-                  mk_expr @@ EMatch (mk_atom (AId z), cases))) in
-          expr e (KExpr kk)
+                  mk_expr @@ EMatch (bind_cast sty (mk_atom (AId z)), cases))) in
+          expr ~etype:sty e (KExpr kk)
       | KExpr0 _ -> assert false
       end
 

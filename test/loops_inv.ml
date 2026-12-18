@@ -55,3 +55,14 @@ let fibonacci (n: int) : int =
 (*@ r = fibonacci n
       requires n >= 0
       ensures  r = fib n *)
+
+let sum_n (n: int) : int =
+  let (res: int ref) = ref 0 in
+  for i = 0 to n - 1 do
+    (*@ invariant 2 * !res = i * (i - 1) *)
+    res := !res + i
+  done;
+  !res
+(*@ r = sum_n n
+      requires n >= 0
+      ensures  2 * r = n * (n - 1) *)
