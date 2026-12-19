@@ -25,7 +25,7 @@ let f (x: t) (n: int) : int =
 
 let g (a: t) (x: int) : int =
   f a x
-(*@ r = g x
+(*@ r = g a x
       ensures  r > -1 *)
 
 
