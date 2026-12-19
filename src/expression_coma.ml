@@ -244,20 +244,9 @@ let rec get_pattern_id (pat: Parsetree.pattern) =
   | Ppat_constraint (p, pty) ->
       let id, _ = get_pattern_id p in
       id, Some pty
-  | Ppat_any -> assert false | Ppat_alias (_, _) -> assert false | Ppat_constant _ -> assert false
-  | Ppat_interval (_, _) -> assert false
-  | Ppat_tuple _ -> assert false
-  | Ppat_construct (_, _) -> assert false
-  | Ppat_variant (_, _) -> assert false
-  | Ppat_record (_, _) -> assert false
-  | Ppat_array _ -> assert false
-  | Ppat_or (_, _) -> assert false
-  | Ppat_type _ -> assert false
-  | Ppat_lazy _ -> assert false
-  | Ppat_unpack _ -> assert false
-  | Ppat_exception _ -> assert false
-  | Ppat_extension _ -> assert false
-  | Ppat_open (_, _) -> assert false
+  | _ ->
+      Why3.Loc.errorm ~loc:(Uterm.location pat.ppat_loc)
+        "unsupported pattern: a variable is expected here"
 
 let preid Uast.Preid.{ pid_str; pid_loc; _ } =
   mk_id ~loc:(location pid_loc) pid_str
@@ -583,6 +572,52 @@ let writes_of_spec = function
         | Uast.Tpreid (Uast.Qpreid preid) -> Some (mk_id preid.Uast.Preid.pid_str)
         | _ -> None
       ) sp_writes
+
+(* rewrites weird contract:
+   in [let f x = e (*@ r = f y ensures P y *)]
+   the ensures becomes [let y = x in P y] *)
+let rename_params ~loc kinds params (spec: Uast.val_spec) =
+  match spec.sp_header with
+  | None -> spec
+  | Some hd ->
+      if List.length hd.sp_hd_args <> List.length kinds then
+        Why3.Loc.errorm ~loc
+          "the specification names only %d argument(s) over %d"
+          (List.length hd.sp_hd_args) (List.length kinds);
+      let args = List.filter_map (fun (a, k) ->
+        if k.functional then None else Some a)
+        (List.combine hd.sp_hd_args kinds) in
+      (* map: spec name -> code name *)
+      let names = List.filter_map (fun (a, (p, _)) ->
+        let s = (labelled_arg a).id_name in
+        if a = Uast.Lunit || s = p.id_name then None else Some (s, p.id_name))
+        (List.combine args params) in
+      let var (t: Uast.term) x =
+        let x = Identifier.Preid.create x ~loc:t.term_loc in
+        { t with term_desc = Uast.Tpreid (Qpreid x) } in
+      let lets =
+        (* solves problems like [let f x y] specified with [f y x] *)
+        if List.exists (fun (s, _) -> List.exists (fun (_, x) -> x = s) names) names
+        then List.map (fun (s, x) -> s ^ "'", x) names
+           @ List.map (fun (s, _) -> s, s ^ "'") names
+        else names in
+      let bind (t: Uast.term) = match t.term_desc with
+        | Tbang -> t
+        | _ -> List.fold_right (fun (s, x) t ->
+                 let s = Identifier.Preid.create s ~loc:t.Uast.term_loc in
+                 { t with term_desc = Tlet (s, var t x, t) }) lets t in
+      let write (t: Uast.term) = match t.term_desc with
+        | Tpreid (Qpreid s) when List.mem_assoc s.pid_str names ->
+            var t (List.assoc s.pid_str names)
+        | _ -> t in
+      let xpost (loc, l) =
+        loc, List.map (fun (q, o) ->
+               q, Option.map (fun (p, t) -> p, bind t) o) l in
+      { spec with sp_header = Some { hd with sp_hd_args = args };
+                  sp_pre    = List.map bind  spec.sp_pre;
+                  sp_post   = List.map bind  spec.sp_post;
+                  sp_xpost  = List.map xpost spec.sp_xpost;
+                  sp_writes = List.map write spec.sp_writes }
 
 let mk_kont kont_id kont_arg spec =
   let mk_kont kont_pre =
@@ -1655,32 +1690,8 @@ and s_value_binding rec_flag (svb: Uast.s_value_binding) k =
   let () = Hashtbl.add fun_param_kinds id.id_name kinds in
   let () =
     Ghost.check (Ghost.ghost_params svb.spvb_expr) pexp in
-  let _params_id_of_spec = function
-    (* FIXME? Paul [27-03-2026 11h42]
-       Use this function to apply a substitution of variable names
-       inside the specifiation.
-       Currently, these names are not used at all and the following does not work
-       ```ocaml
-       let f a b = a + b
-       (*@ r = f c d
-               ensures P c d *)
-       ```
-       To solve this problem we can either:
-       - apply a substitution [c->a, d->b]
-         (either in the body of f, or in the logical terms)
-       - ouse the «contract-let» of Coma:
-         ```coma
-         let f (a b: int) [c: int = a] [d: int = b] { P c d } (return ...) = ...
-                          ^^^^^^^^^^^^ ^^^^^^^^^^^^
-                          this is valid Coma where [c] and [d] are bound as if
-                          they where parameters
-                          -> in the contract *and* the body of f
-         ``` *)
-    | None | Some U.{sp_header = None; _} -> List.map fst params
-    | Some U.{sp_header = Some header; _} ->
-        List.map labelled_arg header.sp_hd_args in
   let s = mayraise pexp in
-  let spec = svb.spvb_vspec in
+  let spec = Option.map (rename_params ~loc:(Uterm.location svb.spvb_loc) kinds params) svb.spvb_vspec in
   let arg_id = return_id_of_spec spec in
   let return_pty = get_type_expr pexp in
   let sl = raise_konts s
@@ -1693,8 +1704,12 @@ and s_value_binding rec_flag (svb: Uast.s_value_binding) k =
         let posts, nss = List.split (List.map extract_old sp_post) in
         let names = List.sort_uniq compare (List.concat nss) in
         names, Some { vspec with U.sp_post = posts } in
+  let spec_params = match spec with
+    | Some U.{sp_header = Some hd; _} ->
+        List.map2 (fun a p -> (labelled_arg a).id_name, p) hd.sp_hd_args params
+    | _ -> List.map (fun p -> (fst p).id_name, p) params in
   let old_bindings = List.filter_map (fun name ->
-    match List.find_opt (fun (i,_) -> i.id_name = name) params with
+    match List.assoc_opt name spec_params with
     | None -> None
     | Some (pid, pty) ->
         let inner_ty = match pty with
