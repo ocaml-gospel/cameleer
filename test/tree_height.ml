@@ -1,10 +1,10 @@
-type 'a tree = Empty | Node of 'a tree * 'a * 'a tree
+type tree = Empty | Node of tree * int * tree
 
 (*@ function max (x: integer) (y: integer) : integer =
       if x >= y then x
       else y *)
 
-(*@ function height (t: 'a tree) : integer = match t with
+(*@ function height (t: tree) : integer = match t with
       | Empty -> 0
       | Node l _ r -> 1 + max (height l) (height r) *)
 
@@ -16,8 +16,8 @@ let max (x: int) (y: int) : int =
       ensures r = max x y *)
 
 (* @ Comment test *)
-let rec height (t: 'a tree) : int =
-  match (t: 'a tree) with
+let rec height (t: tree) : int =
+  match (t: tree) with
   | Empty -> 0
   | Node (l, _, r) ->
       let (o1: int) = height l in
@@ -29,10 +29,10 @@ let rec height (t: 'a tree) : int =
       variant t*)
       
 
-let rec height2 (t: 'a tree) : int =
-  match (t: 'a tree) with
+let rec height2 (t: tree) : int =
+  match (t: tree) with
   | Empty -> 0
-  | Node ((l: 'a tree), (_: 'a), (r: 'a tree)) ->
+  | Node ((l: tree), (_: int), (r: tree)) ->
       let (o1: int) = height2 l in
       let (o2: int) = height2 r in
       let (m: int) = max o1 o2 in
@@ -43,7 +43,7 @@ let rec height2 (t: 'a tree) : int =
       ensures r > 0*)
 
 let test : int =
-  let (t2: int tree) = Node (Empty, 1, Empty) in
+  let (t2: tree) = Node (Empty, 1, Empty) in
   height t2
 
 
