@@ -887,8 +887,8 @@ let mayraise e =
     | Sexp_extension _ -> identify_fail ~msg:"unsupported language construct" e in
   loop S.empty e
 
-type kont_type = KName of id | KExpr of callable | KExpr0 of expr
-(* KExpr0 e --> a unit-typed continuation substituted directly by [e] *)
+type kont_type = KName of id | KMeta of (atom -> expr_desc)
+(* KMeta f --> a continuation of the translator, applied to the value *)
 
 
 let caml_dummy_loc =
@@ -905,10 +905,6 @@ let mk_typ s =
 let tyunit = Some (mk_typ "unit")
 let tybool = Some (mk_typ "bool")
 let tyint  = Some (mk_typ "int")
-
-let normalize_kont = function
-  | KExpr0 e -> KExpr (mk_callable (CFun ([ gen_id ~prefix:"u" (), tyunit ], [], e)))
-  | k -> k
 
 let mk_preid_term ?(loc=Location.none) name =
   Uast.{ term_desc = Tpreid (Qpreid (Identifier.Preid.create ~loc name));
@@ -1092,8 +1088,9 @@ end
 
 (** CPS translation of [e] where [k] is its normal continuation
 
-    The translation is freely inspired by
-    “Compiling with continuation, continued” by Andrew Kennedy.
+    The translation follows
+    “Compiling with continuations, continued” by Andrew Kennedy:
+    [KName k] is the tail translation, [KMeta f] the one with a context.
  *)
 let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_desc =
   let expr_opt ?(etype=etype) e kid =
@@ -1102,8 +1099,25 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
     mk_expr ~loc e in
   let callk a = match k with
     | KName k -> EApp (mk_callable ~loc:k.id_loc (CId k), a, [])
-    | KExpr k -> EApp (k, a, [])
-    | KExpr0 e -> e.expr_desc in
+    | KMeta f -> f (List.hd a) in
+  (* [k] as a Coma continuation *)
+  let kcallable () = match k with
+    | KName k -> mk_callable ~loc:k.id_loc (CId k)
+    | KMeta f ->
+        let z = gen_id ~prefix:(mk_prefix etype) () in
+        mk_callable (CFun ([z, etype], [], mk_expr (f (mk_atom (AId z))))) in
+  (* [body kid] where [kid] names [k]: a join point when [k] is not a name *)
+  let join body = match k with
+    | KName k -> body k
+    | KMeta f ->
+        let z = gen_id ~prefix:(mk_prefix etype) () in
+        let kid = gen_kid () in
+        ELetK (kid, [(z, etype)], [],
+               mk_expr (f (mk_atom (AId z))),
+               mk_expr (body kid)) in
+  (* translates [e] and gives its value to [f] *)
+  let bind ?(etype=None) e f =
+    if is_atomic e then f (atom_of_sexpr e) else expr ~etype e (KMeta f) in
   let loc = location e.spexp_loc in
   match e.spexp_desc with
   | Sexp_constant c ->
@@ -1124,7 +1138,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let a = mk_atom ~loc (ATuple (List.map atom_of_sexpr el)) in
       callk [bind_cast etype a]
 
-  | Sexp_ifthenelse (e1, e2, e3) when is_atomic e1 ->
+  | Sexp_ifthenelse (e1, e2, e3) ->
       let exp e k = match e.Uast.spexp_spec with
         | None -> expr_opt e k
         | Some spec ->
@@ -1140,60 +1154,11 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                        mk_expr ~loc @@ EApp (ckid, [aresult], []))),
                      mk_expr ~loc @@ EAssert (spec.fun_req,
                      mk_expr ~loc @@ EHide e)) in
-      let a = atom_of_sexpr e1 in
       let e3 kid = match e3 with
         | Some e3 -> exp e3 kid
         | None -> mk_expr @@ EApp (mk_callable (CId kid), [atom_unit], []) in
-      begin match normalize_kont k with
-      | KName k -> EIf (a, exp e2 k , e3 k)
-      | KExpr k ->
-          let z   = gen_id ~prefix:(mk_prefix etype) () in
-          let kid = gen_kid () in
-          let e2  = exp e2 kid in
-          ELetK (kid, [(z, etype)], [],
-                       mk_expr @@ EApp (k, [mk_atom @@ AId z], []),
-                       mk_expr @@ EIf (a, e2, e3 kid))
-      | KExpr0 _ -> assert false
-      end
-  | Sexp_ifthenelse (e1, e2, e3) ->
-      let exp e k =
-        match e.Uast.spexp_spec with
-        | None -> expr_opt e k
-        | Some spec ->
-            let kid = gen_kid () in
-            let ckid = mk_callable (CId k) in
-            let e = expr_opt e kid in
-            let result = result_id spec in
-            let aresult = mk_atom (AId result) in
-            mk_expr @@
-              ELetK (kid, [(result, etype)], [],
-                       mk_expr ~loc @@ EAssert (spec.fun_ens,
-                       mk_expr ~loc @@ EHide (
-                       mk_expr ~loc @@ EApp  (ckid, [aresult], []))),
-                     mk_expr ~loc @@ EAssert (spec.fun_req,
-                     mk_expr ~loc @@ EHide e)) in
-      let z = gen_id ~prefix:"b" ~loc:(location e1.spexp_loc) () in
-      let f, kid = match normalize_kont k with
-      | KName k ->
-          let f e2 e3 = mk_callable @@
-            CFun ([z, tybool], [], mk_expr @@ EIf (mk_atom (AId z),e2,e3)) in
-          f, k
-      | KExpr k ->
-          let kid = gen_kid () in
-          let prefix = mk_prefix etype in
-          let z2  = gen_id ~prefix () in
-          let az2 = mk_atom (AId z2) in
-          let f e2 e3 = mk_callable @@ CFun ([z, tybool], [],
-            mk_expr @@ ELetK (kid, [(z2, etype)], [],
-            mk_expr @@ EApp (k, [az2], []),
-            mk_expr @@ EIf (mk_atom (AId z), e2, e3))) in
-          f, kid
-      | KExpr0 _ -> assert false in
-      let e2 = exp e2 kid in
-      let e3 = match e3 with
-       | Some e3 -> exp e3 kid
-       | None -> mk_expr @@ EApp (mk_callable (CId kid), [atom_unit], []) in
-      expr ~etype:tybool e1 (KExpr (f e2 e3))
+      bind ~etype:tybool e1 (fun a ->
+        join (fun kid -> EIf (a, exp e2 kid, e3 kid)))
 
   | Sexp_construct (l,e) ->
       let a = atom_of_construct (l,e) in
@@ -1339,18 +1304,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
         | PCst _ -> assert false
         | PCons (_, _) -> assert false
         | PTuple _ -> assert false in
-      let ctx, kid = match normalize_kont k with
-        | KName k -> Fun.id, k
-        | KExpr c ->
-            let kid = gen_kid () in
-            let prefix = mk_prefix etype in
-            let x = gen_id ~prefix () in
-            let a = mk_atom ~loc (AId x) in
-            let f e = ELetK (kid, [(x,etype)], [],
-                                   mk_expr @@ EApp (c, [a], []),
-                                   mk_expr ~loc e) in
-            f, gen_kid ()
-        | KExpr0 _ -> assert false in
+      join @@ fun kid ->
       let f = (fun Uast.{spc_lhs; spc_rhs; spc_spec; _} ->
         let ploc = location spc_lhs.ppat_loc in
         let p = pattern spc_lhs in
@@ -1376,11 +1330,11 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                        mk_expr ~loc @@ EHide e)) in
         eid, binders, d) in
       let cases = List.map f cases in  (* each branch -> ELetK with raise_E name *)
-      let e = mk_expr @@ expr ~etype e k in
+      let e = mk_expr @@ expr ~etype e (KName kid) in
       let letks = List.fold_left (fun acc (eid, binders, d) ->
         let loc = eid.id_loc in
         mk_expr ~loc @@ ELetK (eid, binders, [], d, acc)) e cases in
-      ctx letks.expr_desc
+      letks.expr_desc
 
   | Sexp_apply ({ spexp_desc = Sexp_ident {txt;_}; _ }, ([(_,a1);(_,a2)]))
     when is_or (string_of_longident txt) ->
@@ -1388,8 +1342,10 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let loc = a1.atom_loc in
       let loc2 = location a2.spexp_loc in
       let _true = mk_atom ~loc @@ ACst (CBool true) in
-      let _then = mk_expr ~loc @@ callk [_true] in
-      let _else = mk_expr ~loc:loc2 @@ expr ~etype a2 k in
+      join @@ fun kid ->
+      let _then = mk_expr ~loc @@
+        EApp (mk_callable ~loc:kid.id_loc (CId kid), [_true], []) in
+      let _else = mk_expr ~loc:loc2 @@ expr ~etype a2 (KName kid) in
       EIf (a1, _then, _else)
 
   | Sexp_apply ({ spexp_desc = Sexp_ident {txt;_}; _ }, ([(_,a1);(_,a2)]))
@@ -1398,8 +1354,10 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let loc = a1.atom_loc in
       let loc2 = location a2.spexp_loc in
       let _false = mk_atom ~loc @@ ACst (CBool false) in
-      let _else = mk_expr ~loc @@ callk [_false] in
-      let _then = mk_expr ~loc:loc2 @@ expr ~etype a2 k in
+      join @@ fun kid ->
+      let _else = mk_expr ~loc @@
+        EApp (mk_callable ~loc:kid.id_loc (CId kid), [_false], []) in
+      let _then = mk_expr ~loc:loc2 @@ expr ~etype a2 (KName kid) in
       EIf (a1, _then, _else)
 
   | Sexp_apply ({ spexp_desc = Sexp_ident {txt;_}; _ }, ([(_,a1);(_,a2)]))
@@ -1471,10 +1429,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                          "a functional argument must be a variable or a \
                           function name (bind it with a let first)") kinds in
             pargs, kargs in
-      let k = match normalize_kont k with
-        | KName k -> mk_callable @@ CId k
-        | KExpr k -> k
-        | KExpr0 _ -> assert false in
+      let k = kcallable () in
       let gs = try Hashtbl.find raisable_hmap id.id_name
                with Not_found -> S.empty in
       let sl = S.fold
@@ -1484,57 +1439,16 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
 
   | Sexp_apply (e, args) ->
       let loc = location e.spexp_loc in
-      let z = gen_id ~loc () in
       let args = List.map (fun (_, a) -> atom_of_sexpr a) args in
-      let k = match normalize_kont k with
-        | KName k -> mk_callable ~loc:k.id_loc @@ CId k
-        | KExpr k -> k
-        | KExpr0 _ -> assert false in
-      let k = mk_callable ~loc @@
-        CFun ([z, etype],[], mk_expr @@
-              EApp (mk_callable @@ CId z, args, [k])) in
-      expr e (KExpr k)
-
-  | Sexp_match (e, cases) when is_atomic e ->
-      let a = atom_of_sexpr e in
-      let map k = List.map
-        (fun Uast.{spc_lhs; spc_rhs; spc_spec; _} ->
-          let loc = location spc_rhs.spexp_loc in
-          let ploc = location spc_lhs.ppat_loc in
-          let pat = mk_pattern ~loc:ploc (pattern spc_lhs) in
-          let e = match spc_spec with
-            | None -> expr_opt spc_rhs k
-            | Some spec ->
-                let kid = gen_kid () in
-                let ckid = mk_callable (CId k) in
-                let e = expr_opt spc_rhs kid in
-                let result = result_id spec in
-                let aresult = mk_atom (AId result) in
-                mk_expr @@
-                  ELetK (kid, [(result, etype)], [],
-                           mk_expr ~loc @@ EAssert (spec.fun_ens,
-                           mk_expr ~loc @@ EHide (
-                           mk_expr ~loc @@ EApp (ckid, [aresult], []))),
-                         mk_expr ~loc @@ EAssert (spec.fun_req,
-                         mk_expr ~loc @@ EHide e)) in
-          pat, e)
-        cases in
-      begin match normalize_kont k with
-      | KName k -> EMatch (a, map k) (* TODO *)
-      | KExpr k ->
-          let prefix = mk_prefix etype in
-          let aid = gen_id ~prefix () in
-          let kid = gen_kid () in
-          let cases = map kid in
-          ELetK (kid, [(aid, etype)], [],
-                 mk_expr @@ EApp (k, [mk_atom @@ AId aid], []),
-                 mk_expr @@ EMatch (a, cases))
-      | KExpr0 _ -> assert false
-      end
+      let k = kcallable () in
+      expr e (KMeta (fun a -> match a.atom_desc with
+        | AId z -> EApp (mk_callable ~loc @@ CId z, args, [k])
+        | _ -> identify_fail e))
 
   | Sexp_match (e, cases) ->
       let sty = match e.spexp_desc with
         | Sexp_constraint (_, ty) -> Some ty
+        | _ when is_atomic e -> None
         | _ -> identify_fail e ~msg:"the matched expression must carry a \
                                      type annotation" in
       let map k = List.map
@@ -1559,30 +1473,9 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                          mk_expr ~loc @@ EHide e)) in
           pat, e)
         cases in
-      begin match normalize_kont k with
-      | KName k ->
-          let prefix = mk_prefix etype in
-          let z = gen_id ~prefix ~loc () in
-          let cases = map k in
-          let kk = mk_callable @@
-              CFun ([z, sty],[],
-                    mk_expr @@ EMatch (bind_cast sty (mk_atom (AId z)), cases)) in
-          expr ~etype:sty e (KExpr kk)
-      | KExpr k ->
-          let kid = gen_kid () in
-          let z   = gen_id  () in
-          let prefix = mk_prefix etype in
-          let z2  = gen_id ~prefix () in
-          let az2 = mk_atom (AId z2) in
-          let cases = map kid in
-          let kk = mk_callable @@
-            CFun ([z, sty], [],
-                  mk_expr @@ ELetK (kid, [(z2,etype)], [],
-                    mk_expr @@ EApp (k, [az2], []),
-                  mk_expr @@ EMatch (bind_cast sty (mk_atom (AId z)), cases))) in
-          expr ~etype:sty e (KExpr kk)
-      | KExpr0 _ -> assert false
-      end
+      bind ~etype:sty e (fun a ->
+        let a = match a.atom_desc with AId _ -> bind_cast sty a | _ -> a in
+        join (fun kid -> EMatch (a, map kid)))
 
   | Sexp_assert e when is_false e.spexp_desc -> EFail
   | Sexp_assert e when is_atomic e ->
@@ -1592,7 +1485,9 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let zt = mk_preid_term ~loc:e.spexp_loc z.id_name in
       let check = mk_expr ~loc @@
         EAssert ([ zt ], mk_expr ~loc (callk [atom_unit])) in
-      expr ~etype:tybool e (KExpr (mk_callable ~loc (CFun ([ z, tybool ], [], check))))
+      let kid = gen_kid () in
+      ELetK (kid, [ z, tybool ], [], check,
+             mk_expr ~loc (expr ~etype:tybool e (KName kid)))
 
   | Sexp_constraint (e, ty) ->
       expr ~etype:(Some ty) e k
@@ -1611,20 +1506,17 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
 
   | Sexp_sequence (e1, e2) ->
       let k = mk_expr ~loc:(location e2.spexp_loc) @@ expr ~etype e2 k in
-      let k = KExpr0 k in
-      expr ~etype:tyunit e1 k
+      expr ~etype:tyunit e1 (KMeta (fun _ -> k.expr_desc))
 
   | Sexp_while (e1, e2, Some { loop_invariant = (_ :: _) as inv; _ }) ->
       let loc1 = location e1.spexp_loc in
       let id_loop = gen_kid ~prefix:"loop" () in
       let call_loop = mk_expr ~loc (EApp (mk_callable ~loc (CId id_loop), [], [])) in
-      let z = gen_id ~prefix:"b" () in
-      let step = mk_expr ~loc @@
-        EIf (mk_atom (AId z),
-             mk_expr @@ expr ~etype:tyunit e2 (KExpr0 call_loop),
+      let step a =
+        EIf (a,
+             mk_expr @@ expr ~etype:tyunit e2 (KMeta (fun _ -> call_loop.expr_desc)),
              mk_expr (callk [atom_unit])) in
-      let test = mk_expr ~loc:loc1 @@
-        expr ~etype:tybool e1 (KExpr (mk_callable (CFun ([ z, tybool ], [], step)))) in
+      let test = mk_expr ~loc:loc1 @@ bind ~etype:tybool e1 step in
       let inv = List.map (fun t -> fst (extract_old t)) inv in (* drop the ! *)
       ELetK (id_loop, [], [],
              mk_expr ~loc @@ EAssert (inv, mk_expr ~loc @@ EHide test),
@@ -1647,7 +1539,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
          ```
         *)
       let cloop = mk_expr ~loc:loc1 (expr ~etype:tybool e1 (KName id_loop) ) in
-      let kcloop = KExpr0 cloop in
+      let kcloop = KMeta (fun _ -> cloop.expr_desc) in
       let z = gen_id ~prefix:"b" () in
       (* TODO types instead of None *)
       ELetK (id_loop, [(z,tybool)], [], mk_expr @@
@@ -1685,7 +1577,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let recurse = (* The recursive call to the loop, loop {r+1} *)
        mk_expr ~loc:loc1 @@
         EApp (mk_callable ~loc (CId id_loop), [next_r], []) in
-      let next_k = KExpr0 recurse in
+      let next_k = KMeta (fun _ -> recurse.expr_desc) in
       let cont_body = (* barrier hiding the loop body and its recursive call *)
         mk_expr ~loc @@ EHide (
           mk_expr ~loc:(location expr_body.spexp_loc) @@
