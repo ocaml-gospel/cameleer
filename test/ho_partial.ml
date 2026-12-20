@@ -10,8 +10,8 @@ let test (x: int) : int =
     ensures result = x + 1 *)
 
 let apply
- ((f : int -> int) [@gospel "r = f x
-                             ensures r = x + 1"])
+ ((f : int -> int) (*@ r = f x
+                         ensures r = x + 1 *))
   (x: int) : int
 = f x
 (*@ requires true

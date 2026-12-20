@@ -80,12 +80,12 @@ let rec merge (t1: elt tree) (t2: elt tree) : elt tree =
   match (t1: elt tree), (t2: elt tree) with
   | Empty, _ -> t2
   | _, Empty -> t1
-  | (Node (_, l1, x1, r1), Node (_, l2, x2, r2))
-     [@gospel "requires leftist_heap t1 && leftist_heap t2
-               ensures size result = size t1 + size t2
-               ensures forall x. occ x result = occ x t1 + occ x t2
-               ensures leftist_heap result"]
-     -> if x1 <= x2 then
+  | (Node (_, l1, x1, r1), Node (_, l2, x2, r2)) ->
+      (*@ requires leftist_heap t1 && leftist_heap t2
+          ensures size result = size t1 + size t2
+          ensures forall x. occ x result = occ x t1 + occ x t2
+          ensures leftist_heap result *)
+      if x1 <= x2 then
         let (o1: elt tree) = merge r1 t2 in
         make_n x1 l1 o1
       else
@@ -98,10 +98,10 @@ let insert (x: elt) (t: elt tree) : elt tree =
 let find_min (t: elt tree) : elt =
   match (t: elt tree) with
   | Empty -> assert false
-  | Node (_, _, x, _)
-      [@gospel "requires leftist_heap t
-                ensures result = minimum t"]
-    -> x
+  | Node (_, _, x, _) ->
+      (*@ requires leftist_heap t
+          ensures result = minimum t *)
+      x
 
 let delete_min (t: elt tree) : elt tree =
   match (t: elt tree) with

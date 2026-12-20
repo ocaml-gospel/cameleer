@@ -3,7 +3,7 @@ let succ (x: int) : int = x + 1
     requires true
     ensures r = x + 1 *)
 
-let app2 (x: int) ((f : int -> int) [@gospel "r = f x ensures r > x"]) : int =
+let app2 (x: int) ((f : int -> int) (*@ r = f x ensures r > x *)) : int =
   let (y: int) = f x in f y
 (*@ requires true
     ensures result > x *)

@@ -13,20 +13,29 @@ let equal (x: int) : bool =
     ensures  result *)
 
 let one_spec (x: int) : bool =
+  let b (x: int) : bool = x = 1
+  (*@ r = b x
+        requires true
+        ensures  r <-> x = 1 *)
+  in
+  b x
+(*@ requires x > 1
+    ensures  not result *)
+
+let fun_spec (x: int) : bool = (* the same, with the spec on the [fun] *)
   let (b: int -> bool) =
-    (fun (x: int) -> x = 1)
-    [@gospel "r = b x
-              requires true
-              ensures  r <-> x = 1"]
+    ((fun (x: int) -> x = 1)
+     (*@ r = b x
+           requires true
+           ensures  r <-> x = 1 *))
   in
   b x
 (*@ requires x > 1
     ensures  not result *)
 
 let opaque (x: int) : bool = (* no ensures gives [ensures true] *)
-  let (b: int -> bool) =
-    (fun (x: int) -> x = 1)
-    [@gospel "requires true"]
+  let b (x: int) : bool = x = 1
+  (*@ requires true *)
   in
   let (_r: bool) = b x in
   true
@@ -34,12 +43,11 @@ let opaque (x: int) : bool = (* no ensures gives [ensures true] *)
     ensures  result *)
 
 let rec loop (x: int) : bool =
-  let rec (b: int -> bool) =
-    (fun (x: int) ->
-      let (eq: int -> int -> bool) = fun (n: int) (m: int) -> n = m in
-      if x < 10 then eq x x
-      else b x)
-    [@gospel "requires true"]
+  let rec b (x: int) : bool =
+    let eq (n: int) (m: int) : bool = n = m in
+    if x < 10 then eq x x
+    else b x
+  (*@ requires true *)
   in
   if x < 10 then b x
   else loop x
@@ -48,9 +56,9 @@ let rec loop (x: int) : bool =
 
 let app (i: int)
   ((k : int -> bool)
-    [@gospel "b = k j
-              requires j > 0
-              ensures  b -> j > 10"])
+    (*@ b = k j
+          requires j > 0
+          ensures  b -> j > 10 *))
 : bool =
   if i > 0 then
     let (i: int) = i + 10 in k i

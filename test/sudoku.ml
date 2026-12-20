@@ -70,10 +70,10 @@ exception Solved of sudoku
 
 let rec for_cells (g: sudoku) (c: int) (i: int)
     ((f : int -> unit)
-       [@gospel "u = f j
-                 requires 0 <= j < 81
-                 ensures  compatible g c j
-                 raises   Conflict -> not compatible g c j"]) : unit =
+       (*@ u = f j
+             requires 0 <= j < 81
+             ensures  compatible g c j
+             raises   Conflict -> not compatible g c j *)) : unit =
   if i < 81 then begin
     f i;
     for_cells g c (i + 1) f
@@ -104,19 +104,18 @@ let rec solve (g: sudoku) (c: int) : unit =
     let (gc: int) = get g c in
     if gc <> 0 then solve g (c + 1)
     else
-      let rec (try_from: int -> unit) =
-        (fun (v: int) ->
-          if v <= 9 then begin
-            let (g2: sudoku) = set g c v in
-            let (ok: bool) = check g2 c in
-            if ok then solve g2 (c + 1);
-            try_from (v + 1)
-          end)
-        [@gospel "u = try_from v
-                  requires 1 <= v <= 10
-                  variant  10 - v
-                  ensures  forall w. v <= w <= 9 -> impossible g[c <- w]
-                  raises   Solved s -> extends g s /\\ solution s"]
+      let rec try_from (v: int) : unit =
+        if v <= 9 then begin
+          let (g2: sudoku) = set g c v in
+          let (ok: bool) = check g2 c in
+          if ok then solve g2 (c + 1);
+          try_from (v + 1)
+        end
+      (*@ u = try_from v
+            requires 1 <= v <= 10
+            variant  10 - v
+            ensures  forall w. v <= w <= 9 -> impossible g[c <- w]
+            raises   Solved s -> extends g s /\ solution s *)
       in
       try_from 1
 (*@ requires wf g /\ 0 <= c <= 81 /\ filled_upto g c

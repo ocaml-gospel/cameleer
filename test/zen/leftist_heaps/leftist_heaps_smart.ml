@@ -107,18 +107,18 @@ let insert (x: elt) (t: elt tree) : elt tree =
 let find_min (t: elt tree) : elt =
   match (t: elt tree) with
   | Empty -> assert false
-  | Node (_, _, x, _)
-    [@gospel "requires leftist_heap t
-              ensures result = minimum t"]
-    -> x
+  | Node (_, _, x, _) ->
+      (*@ requires leftist_heap t
+          ensures result = minimum t *)
+      x
 
 let delete_min (t: elt tree) : elt tree =
   match (t: elt tree) with
   | Empty -> assert false
-  | Node (_, l, _, r)
-    [@gospel "requires leftist_heap t
-              ensures leftist_heap result
-              ensures occ (minimum t) result = occ (minimum t) t - 1
-              ensures forall e. e <> minimum t -> occ e result = occ e t
-              ensures size result = size t - 1"]
-    -> merge l r
+  | Node (_, l, _, r) ->
+      (*@ requires leftist_heap t
+          ensures leftist_heap result
+          ensures occ (minimum t) result = occ (minimum t) t - 1
+          ensures forall e. e <> minimum t -> occ e result = occ e t
+          ensures size result = size t - 1 *)
+      merge l r

@@ -11,9 +11,10 @@ let rec fact (a : int) : int =
 let rec fact2 (a : int) : int =
   if a <= 0 then 1
   else
-    (let (o1:int) = fact2 (a - 1) in
-    a * o1) [@gospel {| requires a > 0
-                        ensures result > 0|}]
+    ((let (o1:int) = fact2 (a - 1) in
+      a * o1)
+     (*@ requires a > 0
+         ensures result > 0 *))
 
 let main (x: int) : int =
   fact x
@@ -34,7 +35,7 @@ let is_positive (x : int) : bool = x > 0
 let rec test (a : int) : int =
   if is_positive a
   then
-    test (a - 1)
-      [@gospel {| requires a > 0
-                  ensures result >= 0 |}]
+    (test (a - 1)
+     (*@ requires a > 0
+         ensures result >= 0 *))
   else a

@@ -117,40 +117,39 @@ exception Exit
 
 let accept (r0: re) (s: word) : bool =
   let (n: int) = len s in
-  let rec (a: re -> int -> ckt -> (int -> unit) -> unit) =
-    (fun (r: re) (i: int) ((ck: ckt) [@ghost])
-         ((k: int -> unit)
-           [@gospel "u = k j
-                     requires mem s[i..j] r
-                     requires i <= j <= n
-                     ensures  not exec_ck ck s j
-                     raises   Exit -> mem s r0"]) ->
-      match (r: re) with
-      | Empty -> ()
-      | Epsilon -> k i
-      | Char c ->
-          if i < n then
-            let (si: char) = nth s i in
-            if si = c then k (i + 1)
-      | Alt (r1, r2) ->
-          a r1 i ck k;
-          a r2 i ck k
-      | Concat (r1, r2) ->
-          let ((ck2: ckt) [@ghost]) = CCat (r2, ck) in
-          let (k2: int -> unit) = fun (j: int) -> a r2 j ck k in
-          a r1 i ck2 k2
-      | Star r1 ->
-          let ((ck2: ckt) [@ghost]) = CStep (i, r, ck) in
-          let (k2: int -> unit) = fun (j: int) -> if i < j then a r j ck k in
-          k i;
-          a r1 i ck2 k2)
-    [@gospel "requires 0 <= i <= n
-              ensures  not exec_ck (CCat r ck) s i
-              raises   Exit -> mem s r0"]
+  let rec a (r: re) (i: int) ((ck: ckt) [@ghost])
+            ((k: int -> unit)
+              (*@ u = k j
+                    requires mem s[i..j] r
+                    requires i <= j <= n
+                    ensures  not exec_ck ck s j
+                    raises   Exit -> mem s r0 *)) : unit =
+    match (r: re) with
+    | Empty -> ()
+    | Epsilon -> k i
+    | Char c ->
+        if i < n then
+          let (si: char) = nth s i in
+          if si = c then k (i + 1)
+    | Alt (r1, r2) ->
+        a r1 i ck k;
+        a r2 i ck k
+    | Concat (r1, r2) ->
+        let ((ck2: ckt) [@ghost]) = CCat (r2, ck) in
+        let k2 (j: int) : unit = a r2 j ck k in
+        a r1 i ck2 k2
+    | Star r1 ->
+        let ((ck2: ckt) [@ghost]) = CStep (i, r, ck) in
+        let k2 (j: int) : unit = if i < j then a r j ck k in
+        k i;
+        a r1 i ck2 k2
+  (*@ requires 0 <= i <= n
+      ensures  not exec_ck (CCat r ck) s i
+      raises   Exit -> mem s r0 *)
   in
   let ((ck: ckt) [@ghost]) = CInit n in
   try
-    let (k: int -> unit) = fun (j: int) -> if j = n then raise Exit in
+    let k (j: int) : unit = if j = n then raise Exit in
     a r0 0 ck k;
     false
   with Exit -> true

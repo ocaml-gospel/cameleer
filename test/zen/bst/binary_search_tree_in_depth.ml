@@ -146,12 +146,13 @@ let remove2 (x: elt) (t: elt tree) : elt tree =
 
 let rec pop_all (t : elt tree) : elt list =
   if t = Empty then [] else (
-    let (m : elt) = get_min t in
-    let (t : elt tree) = remove_min t in
-    let (l : elt list) = pop_all t in
-    m :: l) [@gospel "requires bst t
-                      ensures  forall e. mem e t <-> LM.mem e result
-                      ensures  sorted result"]
+    (let (m : elt) = get_min t in
+     let (t : elt tree) = remove_min t in
+     let (l : elt list) = pop_all t in
+     m :: l)
+    (*@ requires bst t
+        ensures  forall e. mem e t <-> LM.mem e result
+        ensures  sorted result *))
 
 let rec of_list (l : elt list) : elt tree =
   match (l : elt list) with

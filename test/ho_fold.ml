@@ -4,7 +4,7 @@ type t = Leaf | Node of t * int * t
       | Leaf -> 0
       | Node l _ r -> size l + 1 + size r *)
 
-let rec fold ((f : int -> int -> int) [@gospel "r = f acc x ensures r >= acc"])
+let rec fold ((f : int -> int -> int) (*@ r = f acc x ensures r >= acc *))
              (t: t) (acc: int) : int =
   match (t : t) with
   | Leaf -> acc

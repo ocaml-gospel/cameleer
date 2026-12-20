@@ -3,7 +3,7 @@
 exception E
 
 let protect
-    ((f : int -> int) [@gospel "r = f y ensures r >= 0 raises E -> true"])
+    ((f : int -> int) (*@ r = f y ensures r >= 0 raises E -> true *))
     (x: int) : int =
   try f x with E -> 0
 (*@ requires true
@@ -26,7 +26,7 @@ let direct (x: int) : int =
 
 let local_ho (x: int) : int =
   let (app: (int -> int) -> int -> int) =
-    fun ((h: int -> int) [@gospel "r = h y ensures r >= 0 raises E -> y < 0"])
+    fun ((h: int -> int) (*@ r = h y ensures r >= 0 raises E -> y < 0 *))
         (z: int) -> h z in
   let (g: int -> int) = fun (y: int) -> if y < 0 then raise E else y in
   app g x
@@ -38,7 +38,7 @@ let f (x: int) : int = x + 1
 (*@ requires true
     ensures  result = x + 1 *)
 
-let app ((f: int -> int) [@gospel "r = f y ensures true raises E -> true"])
+let app ((f: int -> int) (*@ r = f y ensures true raises E -> true *))
     (x: int) : int = f x
 (*@ requires true
     ensures  true

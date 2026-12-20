@@ -116,10 +116,10 @@ type ckt =
 let rec a (s: word) (r: re) (i: int)
           ((ck: ckt) [@ghost])
           ((k : int -> bool)
-            [@gospel "b = k j
-                    requires mem s[i..j] r
-                    requires i <= j <= length s
-                    ensures  b <-> exec_ck ck s j"])
+            (*@ b = k j
+                  requires mem s[i..j] r
+                  requires i <= j <= length s
+                  ensures  b <-> exec_ck ck s j *))
 : bool =
   match (r: re) with
   | Empty -> false
@@ -133,11 +133,11 @@ let rec a (s: word) (r: re) (i: int)
       test || a s r2 i ck k
   | Concat (r1, r2) ->
       let ((ck2 : ckt) [@ghost]) = CCat (r2, ck) in
-      let (k2: int -> bool) = fun (j:int) -> a s r2 j ck k in
+      let k2 (j: int) : bool = a s r2 j ck k in
       a s r1 i ck2 k2
   | Star r1 ->
       let ((ck2 : ckt) [@ghost]) = CStep (i, r, ck) in
-      let (k2: int -> bool) = fun (j:int) -> i < j && a s r j ck k in
+      let k2 (j: int) : bool = i < j && a s r j ck k in
       let (ki: bool) = k i in
       ki || a s r1 i ck2 k2
 (*@ requires 0 <= i <= length s
@@ -145,7 +145,7 @@ let rec a (s: word) (r: re) (i: int)
 
 let accept (r: re) (s: word): bool =
   let (n: int) = len s in
-  let (k: int -> bool) = fun (j: int) -> j = n in
+  let k (j: int) : bool = j = n in
   let ((ck: ckt) [@ghost]) = CInit n in
   a s r 0 ck k
 (*@ requires true

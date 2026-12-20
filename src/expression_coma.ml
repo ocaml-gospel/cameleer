@@ -1155,8 +1155,8 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
     let e = expr ~etype e (KName kid) in
     mk_expr ~loc e in
   let callk a = match k with
-    | KName k -> EApp (mk_callable ~loc:k.id_loc (CId k), a, [])
-    | KMeta f -> f (List.hd a) in
+    | KName k -> EApp (mk_callable ~loc:k.id_loc (CId k), [a], [])
+    | KMeta f -> f a in
   (* [k] as a Coma continuation *)
   let kcallable () = match k with
     | KName k -> mk_callable ~loc:k.id_loc (CId k)
@@ -1179,7 +1179,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
   match e.spexp_desc with
   | Sexp_constant c ->
       let a = mk_atom ~loc (constant c) in
-      callk [bind_cast etype a]
+      callk (bind_cast etype a)
 
   | Sexp_ident {txt = Lident n; _}
     when Hashtbl.find_opt fun_param_kinds n = Some []
@@ -1189,11 +1189,11 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
 
   | Sexp_ident {txt; _} ->
       let id = mk_id ~loc (string_of_longident txt) in
-      callk [mk_atom ~loc (AId id)]
+      callk (mk_atom ~loc (AId id))
 
   | Sexp_tuple el ->
       let a = mk_atom ~loc (ATuple (List.map atom_of_sexpr el)) in
-      callk [bind_cast etype a]
+      callk (bind_cast etype a)
 
   | Sexp_ifthenelse (e1, e2, e3) ->
       let exp e k = match e.Uast.spexp_spec with
@@ -1219,7 +1219,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
 
   | Sexp_construct (l,e) ->
       let a = atom_of_construct (l,e) in
-      callk [bind_cast etype a]
+      callk (bind_cast etype a)
 
   | Sexp_let ((Nonrecursive | Recursive), [svb], e2)
     when is_ref svb.spvb_expr.spexp_desc ->
@@ -1240,13 +1240,13 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
   | Sexp_let (((Nonrecursive | Recursive) as rflag), [svb], e2) ->
       let id, (pty : core_type option) = get_pattern_id svb.spvb_pat in
       let local_fun = match pty, svb.spvb_expr.spexp_desc with
-        | Some ({ ptyp_desc = Ptyp_arrow (_, _, b); _ } as tarr), _ ->
+        | Some ({ ptyp_desc = Ptyp_arrow _; _ } as tarr), _ ->
             let rec last = function
               | { ptyp_desc = Ptyp_arrow (_, _, b); _ } -> last b | t -> t in
             let r = match collect_params svb.spvb_expr with
               | [], [], _, pexp -> eta_expand tarr pexp
               | r -> r in
-            Some (last b, r)
+            Some (last tarr, r)
         | None, Sexp_fun _ ->
             begin match collect_params svb.spvb_expr with
             | (_, _, _, { spexp_desc = Sexp_constraint (_, ret); _ }) as r ->
@@ -1262,9 +1262,8 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
           let loc1 = location pexp.spexp_loc in
           let loc2 = location e2.spexp_loc in
           let retkid = gen_kid () in
-          (* the spec can be:
-            - a comment [(*@ ... *)] comment on the declaration ([let])
-              - an attribute [[@gospel "..."]] on the [fun] *)
+          (* the spec is a comment [(*@ ... *)], either after the
+             declaration or on the [fun]: [((fun ... -> ...) (*@ ... *))] *)
           let vspec = match svb.spvb_vspec, svb.spvb_expr.spexp_spec with
             | (Some _ as s), _ -> s
             | None, Some (fs : U.fun_spec) ->
@@ -1276,6 +1275,9 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                          sp_xpost = fs.fun_xpost; sp_checks = []; sp_writes = [];
                          sp_consumes = [];  sp_equiv = []; }
             | None, _ -> None in
+          let vspec = Option.map
+            (rename_params ~loc:(Uterm.location svb.spvb_loc) kinds params)
+            vspec in
           let raises = mayraise pexp in
           let sl = raise_konts raises
               (match vspec with Some sp -> sp.sp_xpost | None -> []) in
@@ -1326,18 +1328,19 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                  mk_expr ~loc:loc1 @@ expr ~etype:pty e1 (KName kid) )
       end
 
-  | Sexp_let (Nonrecursive, svb::svbs, e2) -> (* TODO: extend this to lambdas *)
-      let id, pty = get_pattern_id svb.spvb_pat in
-      let e1 = svb.spvb_expr in
-      let loc1 = location e1.spexp_loc in
-      let loc2 = location e2.spexp_loc in
-      let e2 =
-        { e with spexp_desc = Sexp_let (Nonrecursive, svbs, e1) } in
-      let body = mk_expr ~loc:loc2 @@ expr ~etype e2 k in
-      let kid = gen_kid () in
-      ELetK (kid, [(id,pty)], [], body,
-             mk_expr ~loc:loc1 @@ expr ~etype:pty e1 (KName kid) )
-  | Sexp_let (Recursive, _svb::_svbs, _e) -> assert false (* TODO *)
+  | Sexp_let (Nonrecursive, svb::svbs, e2) ->
+      (* [let x = e1 and y = e2 in e] as [let x = e1 in let y = e2 in e] *)
+      let x = Ghost.bound_by svb.spvb_pat in
+      List.iter (fun (vb: Uast.s_value_binding) ->
+        if Ghost.mentions x vb.spvb_expr then
+          Why3.Loc.errorm ~loc:(Uterm.location vb.spvb_expr.spexp_loc)
+            "this expression uses a name rebound by the same `let ... and'")
+        svbs;
+      let e2 = { e with spexp_desc = Sexp_let (Nonrecursive, svbs, e2) } in
+      expr ~etype { e with spexp_desc = Sexp_let (Nonrecursive, [svb], e2) } k
+  | Sexp_let (Recursive, _ :: _, _) ->
+      Why3.Loc.errorm ~loc:(Uterm.location e.spexp_loc)
+        "local mutually recursive functions are not supported"
   | Sexp_let ((Nonrecursive|Recursive), [], _) -> assert false (* unreachable *)
 
   | Sexp_try (e, cases) ->
@@ -1428,17 +1431,17 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let a1 = atom_of_sexpr a1 in
       let a2 = atom_of_sexpr a2 in
       let a  = mk_atom ~loc:a1.atom_loc @@ ABinop (a1, op, a2) in
-      callk [a]
+      callk a
 
   | Sexp_apply ({ spexp_desc = Sexp_ident {txt;_}; _ }, [(_, arg)])
     when is_unop (string_of_longident txt) ->
       let op = get_unop (string_of_longident txt) in
       let a = atom_of_sexpr arg in
       let a = mk_atom ~loc:a.atom_loc @@ AUnop (op, a) in
-      callk [a]
+      callk a
 
   | Sexp_apply ({ spexp_desc = Sexp_ident {txt = Lident "!"; _}; _ }, [(_, e1)]) ->
-      callk [atom_of_sexpr e1]
+      callk (atom_of_sexpr e1)
 
   | Sexp_apply ({ spexp_desc = Sexp_ident {txt = Lident ":="; _}; _ },
                 [(_, x_e); (_, rhs_e)]) ->
@@ -1446,7 +1449,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
         | Sexp_ident {txt; loc} -> mk_id ~loc:(location loc) (string_of_longident txt)
         | _ -> assert false (* LHS of := must be a plain reference identifier *) in
       let a = atom_of_sexpr rhs_e in
-      EAssignRef (id, a, mk_expr ~loc (callk [atom_unit]))
+      EAssignRef (id, a, mk_expr ~loc (callk atom_unit))
 
   | Sexp_apply (s, [ (_, arg) ]) when is_raise s.spexp_desc ->
       let a = atom_of_sexpr arg in
@@ -1542,7 +1545,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
   | Sexp_assert e ->
       bind ~etype:tybool e (fun a ->
         EAssert ([ term_of_atom ~loc:e.spexp_loc a ],
-                 mk_expr ~loc (callk [atom_unit])))
+                 mk_expr ~loc (callk atom_unit)))
 
   | Sexp_constraint (e, ty) ->
       expr ~etype:(Some ty) e k
@@ -1570,7 +1573,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       let step a =
         EIf (a,
              mk_expr @@ expr ~etype:tyunit e2 (KMeta (fun _ -> call_loop.expr_desc)),
-             mk_expr (callk [atom_unit])) in
+             mk_expr (callk atom_unit)) in
       let test = mk_expr ~loc:loc1 @@ bind ~etype:tybool e1 step in
       let inv = List.map (fun t -> fst (extract_old t)) inv in (* drop the ! *)
       ELetK (id_loop, [], [],
@@ -1600,7 +1603,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
       ELetK (id_loop, [(z,tybool)], [], mk_expr @@
              EIf (mk_atom @@ AId z,
                   mk_expr @@ EHide (mk_expr (expr ~etype:tyunit e2 kcloop )),
-                  mk_expr (callk [atom_unit])),
+                  mk_expr (callk atom_unit)),
              cloop)
 
   | Sexp_for (pat, expr_lower, expr_higher, flag, expr_body, spec) ->
@@ -1639,7 +1642,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
           expr ~etype:tyunit expr_body next_k) in
       let loop_body =
         mk_expr ~loc @@ EAssert (invariant,
-          mk_expr ~loc @@ EIf (cond, cont_body, mk_expr ~loc @@ callk [atom_unit])) in
+          mk_expr ~loc @@ EIf (cond, cont_body, mk_expr ~loc @@ callk atom_unit)) in
       (* the upper bound is evaluated once, before the loop, and bound to
          [hi] outside the loop handler, so that the invariant and the
          exit can use its value *)
