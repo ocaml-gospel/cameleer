@@ -967,6 +967,28 @@ let rec term_of_atomic_sexpr (e: Uast.s_expression) : Uast.term =
   | _ -> identify_fail ~msg:"expected an atomic expression (variable, \
                               constant or arithmetic)" e
 
+let rec term_of_atom ~loc (a: atom) : Uast.term =
+  let mk term_desc = Uast.{ term_desc; term_loc = loc } in
+  let term = term_of_atom ~loc in
+  let infix a1 op a2 =
+    mk (Tinfix (term a1, Identifier.Preid.create ~loc op, term a2)) in
+  match a.atom_desc with
+  | AId z -> mk_preid_term ~loc z.id_name
+  | ACst (CBool b) -> mk (if b then Ttrue else Tfalse)
+  | ACst (CNum n) -> mk (Tconst (Pconst_integer (string_of_int n, None)))
+  | ACast (a, _) -> term a
+  | AUnop (OPNot, a) -> mk (Tnot (term a))
+  | AUnop (OPMinus, a) -> infix (mk_atom (atom_num 0)) "-" a
+  | ABinop (a1, OPAnd, a2) -> mk (Tbinop (term a1, Tand_asym, term a2))
+  | ABinop (a1, OPOr, a2) -> mk (Tbinop (term a1, Tor_asym, term a2))
+  | ABinop (a1, op, a2) ->
+      let ops = [ OPAdd, "+"; OPMinus, "-"; OPMult, "*"; OPDiv, "/";
+                  OPMod, "mod"; OPEq, "="; OPNe, "<>"; OPLe, "<="; OPLt, "<";
+                  OPGe, ">="; OPGt, ">" ] in
+      infix a1 (List.assoc op ops) a2
+  | _ -> Why3.Loc.errorm ~loc:(Uterm.location loc)
+           "this value cannot be used in a formula"
+
 let mk_le_term ?(loc=Location.none) t1 t2 =
   let op = Identifier.Preid.create ~loc "infix <=" in
   Uast.{ term_desc = Tinfix (t1, op, t2); term_loc = loc }
@@ -1291,6 +1313,10 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
           Hashtbl.remove raisable_hmap id.id_name;
           ELetK (id, params, kparams @ (kkk :: sl), bodyk, e2)
       | None ->
+          if pty = None then
+            Why3.Loc.errorm ~loc:(Uterm.location svb.spvb_pat.ppat_loc)
+              "this binding must carry a type annotation: `let (%s: t) = ...'"
+              id.id_name;
           let e1 = svb.spvb_expr in
           let loc1 = location e1.spexp_loc in
           let loc2 = location e2.spexp_loc in
@@ -1513,16 +1539,10 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
         join (fun kid -> EMatch (a, map kid)))
 
   | Sexp_assert e when is_false e.spexp_desc -> EFail
-  | Sexp_assert e when is_atomic e ->
-      EAssert ([ term_of_atomic_sexpr e ], mk_expr ~loc (callk [atom_unit]))
   | Sexp_assert e ->
-      let z  = gen_id ~prefix:"b" ~loc () in
-      let zt = mk_preid_term ~loc:e.spexp_loc z.id_name in
-      let check = mk_expr ~loc @@
-        EAssert ([ zt ], mk_expr ~loc (callk [atom_unit])) in
-      let kid = gen_kid () in
-      ELetK (kid, [ z, tybool ], [], check,
-             mk_expr ~loc (expr ~etype:tybool e (KName kid)))
+      bind ~etype:tybool e (fun a ->
+        EAssert ([ term_of_atom ~loc:e.spexp_loc a ],
+                 mk_expr ~loc (callk [atom_unit])))
 
   | Sexp_constraint (e, ty) ->
       expr ~etype:(Some ty) e k
