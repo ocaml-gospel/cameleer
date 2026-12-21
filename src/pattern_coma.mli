@@ -8,6 +8,7 @@ exception NonExhaustive of pattern list *)
 val compile :
   mk_case:(atom -> (pattern * 'a) list -> 'a) ->
   mk_let:(id -> Parsetree.core_type -> atom -> 'a -> 'a) ->
+  mk_if:(atom -> constant -> 'a -> 'a -> 'a) ->
   atom -> (pattern list * 'a) list -> 'a
   (** [compile get_constructors mk_case mk_let terms branches]
       returns a composition of match- and let-terms equivalent

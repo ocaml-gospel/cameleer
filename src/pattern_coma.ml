@@ -76,6 +76,11 @@ let rec is_simple p = match p.ppat_desc with
   | PCast (p, _) -> is_simple p
   | _ -> false
 
+let rec p_cst p = match p.ppat_desc with
+  | PCst c -> Some c
+  | PCast (p, _) -> p_cst p
+  | _ -> None
+
 let rec get_constr p = match p.ppat_desc with
   | PCst _ | PWild | PVar _ | PTuple _ ->
       raise (Invalid_argument "get_constr")
@@ -174,6 +179,7 @@ let column_is_tuple t rl =
 let compile
   ~(mk_case: atom -> (pattern * 'a) list -> 'a)
   ~(mk_let:  id -> Parsetree.core_type -> atom -> 'a -> 'a)
+  ~(mk_if:   atom -> constant -> 'a -> 'a -> 'a)
   (a: atom) (rl: (pattern list * 'a) list) : 'a =
   let rec compile tl rl = match tl,rl with
     | _, [] -> (* no actions *)
@@ -246,7 +252,23 @@ let compile
               | _ -> assert false in
             pl, loop ty p) rl_tail fc in
           compile tl rl_tail
-        end else
+        end else if List.exists (fun p -> p_cst p <> None) fc then
+          (* constants: a chain of equality tests, then the default rows *)
+          let rows keep = List.fold_right2 (fun p (pl, a) acc ->
+            let rec take ty p = match p.ppat_desc with
+              | PWild -> (pl, a) :: acc
+              | PVar id -> (pl, mk_let id ty t a) :: acc
+              | PCst c -> if keep c then (pl, a) :: acc else acc
+              | PCast (p, ty) -> take ty p
+              | PCons _ | PTuple _ -> failwith "unreachable" in
+            take ty p) fc rl_tail [] in
+          let csts = List.fold_left (fun acc p -> match p_cst p with
+            | Some c when not (List.mem c acc) -> acc @ [c]
+            | _ -> acc) [] fc in
+          List.fold_right (fun c e ->
+            mk_if t c (compile tl (rows (fun c' -> c' = c))) e)
+            csts (compile tl (rows (fun _ -> false)))
+        else
           (* the constructors present on the first column *)
           let (_, col_cons) = List.fold_right (fun p (s,acc) ->
             try let c = get_constr p in
@@ -418,7 +440,11 @@ let rec expr e = match e.expr_desc with
         E.mk_expr (ELet (b, e1, e2)) in
       let pl = annot a pl in
       let pl = List.map (fun (p,e) -> [p], expr e) pl in
-      compile ~mk_case ~mk_let a pl
+      let mk_if a c e1 e2 =
+        let a = match a.atom_desc with | ACast (a, _) -> a | _ -> a in
+        let test = E.mk_atom (ABinop (a, OPEq, E.mk_atom (ACst c))) in
+        E.mk_expr (EIf (test, e1, e2)) in
+      compile ~mk_case ~mk_let ~mk_if a pl
 
 and atom a = match a.atom_desc with
   | ACst _ | AId _ -> a
