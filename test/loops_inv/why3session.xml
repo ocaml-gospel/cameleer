@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE why3session PUBLIC "-//Why3//proof session v5//EN"
+"https://www.why3.org/why3session.dtd">
+<why3session shape_version="6">
+<prover id="0" name="Alt-Ergo" version="2.6.0" timelimit="1" steplimit="0" memlimit="1000"/>
+<file format="coma" proved="true">
+<path name=".."/><path name="loops_inv.coma"/>
+<theory name="Coma" proved="true">
+ <goal name="vc_halt" proved="true">
+ <proof prover="0"><result status="valid" time="0.013971" steps="14"/></proof>
+ </goal>
+ <goal name="vc_fail" proved="true">
+ <proof prover="0"><result status="valid" time="0.017816" steps="14"/></proof>
+ </goal>
+ <goal name="vc_if" proved="true">
+ <proof prover="0"><result status="valid" time="0.017691" steps="14"/></proof>
+ </goal>
+ <goal name="vc_count" proved="true">
+ <proof prover="0"><result status="valid" time="0.019021" steps="48"/></proof>
+ </goal>
+ <goal name="vc_count_down" proved="true">
+ <proof prover="0"><result status="valid" time="0.017753" steps="48"/></proof>
+ </goal>
+ <goal name="vc_count_while" proved="true">
+ <proof prover="0"><result status="valid" time="0.013877" steps="25"/></proof>
+ </goal>
+ <goal name="vc_fibonacci" proved="true">
+ <proof prover="0"><result status="valid" time="0.018343" steps="185"/></proof>
+ </goal>
+ <goal name="vc_sum_n" proved="true">
+ <proof prover="0"><result status="valid" time="0.014576" steps="118"/></proof>
+ <transf name="split_vc" proved="true" >
+  <goal name="vc_sum_n.0" proved="true">
+  <proof prover="0"><result status="valid" time="0.015011" steps="20"/></proof>
+  </goal>
+  <goal name="vc_sum_n.1" proved="true">
+  <proof prover="0"><result status="valid" time="0.011295" steps="24"/></proof>
+  </goal>
+  <goal name="vc_sum_n.2" proved="true">
+  <proof prover="0"><result status="valid" time="0.016622" steps="26"/></proof>
+  </goal>
+  <goal name="vc_sum_n.3" proved="true">
+  <proof prover="0"><result status="valid" time="0.021237" steps="39"/></proof>
+  </goal>
+ </transf>
+ </goal>
+</theory>
+</file>
+<file format="ocaml" proved="true">
+<path name=".."/><path name="loops_inv.ml"/>
+</file>
+</why3session>
