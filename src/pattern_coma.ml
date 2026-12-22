@@ -186,6 +186,9 @@ let compile
         raise NonExhaustive
     | [], (_,a) :: _ -> (* no terms, at least one action *)
         a
+    | _, (pl, a) :: _ :: _ when List.for_all is_simple pl ->
+        (* see [Maranget 2008]: when first row is irrefutable, others are unreachable *)
+        compile tl [pl, a]
     | t :: tl, _ when is_tuple t ->
         let at = get_tuple t in
         let tl = at @ tl in
