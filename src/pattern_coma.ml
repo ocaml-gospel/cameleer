@@ -312,6 +312,7 @@ let compile
               let present c = List.exists (fun (_, cc) -> cc.id_name = c) col_cons in
               match Hashtbl.find_opt htypes name_ty with
               | Some cs -> List.for_all (fun (c, _) -> present c) cs
+              | None when name_ty = "bool" -> present "true" && present "false"
               | None -> present "[]" && present "::" in
             if rl_tail = [] || complete then []
             else [E.mk_tpattern PWild ty, compile tl rl_tail] in

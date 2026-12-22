@@ -812,6 +812,7 @@ let constructors_of_type_name s =
       (match Hashtbl.find_opt variant_constructors s, txt with
        | Some cs, _ -> Some cs
        | None, Longident.Lident "list" -> Some [ "[]"; "::" ]
+       | None, Longident.Lident "bool" -> Some [ "true"; "false" ]
        | None, _ -> None)
   | _ -> None
 
