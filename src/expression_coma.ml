@@ -927,6 +927,8 @@ let mayraise e =
   loop S.empty e
 
 type kont_type = KName of id | KMeta of (atom -> expr_desc)
+                | KLet of id * core_type option * expr
+(* KLet (x, t, e) --> the meta continuation [fun x -> e] of [let x = _ in e] *)
 (* KMeta f --> a continuation of the translator, applied to the value *)
 
 
@@ -1160,13 +1162,19 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
     mk_expr ~loc e in
   let callk a = match k with
     | KName k -> EApp (mk_callable ~loc:k.id_loc (CId k), [a], [])
-    | KMeta f -> f a in
+    | KMeta f -> f a
+    | KLet (x, t, body) ->
+        let a = match t with
+          | Some t -> mk_atom ~loc:a.atom_loc (ACast (a, t))
+          | None -> a in
+        ELet ((x, t), a, body) in
   (* [k] as a Coma continuation *)
   let kcallable () = match k with
     | KName k -> mk_callable ~loc:k.id_loc (CId k)
     | KMeta f ->
         let z = gen_id ~prefix:(mk_prefix etype) () in
-        mk_callable (CFun ([z, etype], [], mk_expr (f (mk_atom (AId z))))) in
+        mk_callable (CFun ([z, etype], [], mk_expr (f (mk_atom (AId z)))))
+    | KLet (x, t, body) -> mk_callable (CFun ([x, t], [], body)) in
   (* [body kid] where [kid] names [k]: a join point when [k] is not a name *)
   let join body = match k with
     | KName k -> body k
@@ -1175,7 +1183,10 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
         let kid = gen_kid () in
         ELetK (kid, [(z, etype)], [],
                mk_expr (f (mk_atom (AId z))),
-               mk_expr (body kid)) in
+               mk_expr (body kid))
+    | KLet (x, t, e) ->
+        let kid = gen_kid () in
+        ELetK (kid, [(x, t)], [], e, mk_expr (body kid)) in
   (* translates [e] and gives its value to [f] *)
   let bind ?(etype=None) e f =
     if is_atomic e then f (atom_of_sexpr e) else expr ~etype e (KMeta f) in
@@ -1342,9 +1353,7 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                        mk_expr ~loc:loc1 @@ EApp (mk_callable ~loc:loc1 (CId kid), [arg], []))
             | None -> identify_fail e1 ~msg:
                         "a reference can only be bound to `ref e' or to a reference variable"
-          else
-          ELetK (kid, [(id, pty)], [], body,
-                 mk_expr ~loc:loc1 @@ expr ~etype:pty e1 (KName kid) )
+          else expr ~etype:pty e1 (KLet (id, pty, body))
       end
 
   | Sexp_let (Nonrecursive, svb::svbs, e2) ->
