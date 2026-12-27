@@ -1328,6 +1328,21 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
           let loc2 = location e2.spexp_loc in
           let body = mk_expr ~loc:loc2 @@ expr ~etype e2 k in
           let kid = gen_kid () in
+          let is_ref_ty = match pty with
+            | Some { ptyp_desc = Ptyp_constr ({txt = Lident "ref"; _}, [_]); _ } -> true
+            | _ -> false in
+          let rec ref_var (e: Uast.s_expression) = match e.spexp_desc with
+            | Sexp_ident {txt = Lident n; loc} -> Some (mk_id ~loc:(location loc) n)
+            | Sexp_constraint (e, _) -> ref_var e
+            | _ -> None in
+          if is_ref_ty then match ref_var e1 with
+            | Some r ->
+                let arg = mk_atom ~loc:loc1 (ARef r) in
+                ELetK (kid, [(id, pty)], [], body,
+                       mk_expr ~loc:loc1 @@ EApp (mk_callable ~loc:loc1 (CId kid), [arg], []))
+            | None -> identify_fail e1 ~msg:
+                        "a reference can only be bound to `ref e' or to a reference variable"
+          else
           ELetK (kid, [(id, pty)], [], body,
                  mk_expr ~loc:loc1 @@ expr ~etype:pty e1 (KName kid) )
       end
