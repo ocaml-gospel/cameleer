@@ -165,10 +165,7 @@ let rec case_of_branch ?(ty=None) args (p : Ml_lang.pattern) =
       (id, List.flatten binders, [positive_pre], [negative_pre])
   | PWild ->
       let kont_id = Ec.mk_id "default_case" in
-      let var = Ec.gen_id ~prefix:"_unused" () in
-      let b = binder (var, ty) in
-      let (positive_pre, negative_pre) = mk_precondition (List.hd args) var [] in
-      (kont_id, [b], [positive_pre], [negative_pre])
+      (kont_id, [], [], [])
   | PTuple ps when List.length args = 1 && List.length ps <> 1 -> (* single variable of tuple type *)
       let vars = List.map (tpattern_to_args ~ty) ps in
       let binders = List.map (List.map binder) vars in
@@ -295,8 +292,12 @@ and expr fn_name { expr_loc; expr_desc = e_desc } (mty : pty option Ms.t) =
   let mk_pre tl = List.map (Ut.term false) tl in
   let mk_cexpr cexpr_desc =
     { cexpr_loc = expr_loc; cexpr_desc } in
+  let rec is_wild (p: Ml_lang.pattern) = match p.ppat_desc with
+    | PWild -> true
+    | PCast (p, _) -> is_wild p
+    | _ -> false in
   let mk_ppat_expr (p, e) =
-    let info = tpattern_to_args p in
+    let info = if is_wild p then [] else tpattern_to_args p in
     let table = List.fold_left (fun acc (id, ty) ->
       Ms.add id.id_name (map_pty ty) acc) mty info in
     let cexpr = expr fn_name e table in
