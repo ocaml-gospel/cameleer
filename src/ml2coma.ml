@@ -273,6 +273,7 @@ let rec atom fn_name { atom_loc; atom_desc } mty =
   let mk_catom catom_desc = { catom_loc = atom_loc; catom_desc } in
   let catom_desc = match atom_desc with
     | AId id -> CAId id
+    | ARef id -> CARef id
     | ACst c -> CACst c
     | ABinop (a1, op, a2) ->
         CABinop (atom fn_name a1 mty, op, atom fn_name a2 mty)

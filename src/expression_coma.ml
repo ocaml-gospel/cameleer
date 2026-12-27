@@ -359,19 +359,22 @@ let rec fun_params e =
 (** Kind of a function parameter:
     a functional parameter becomes a continuation parameter,
     a ghost parameter can only receive ghost-compatible arguments. *)
-type param_kind = { functional : bool; ghost : bool;
+type param_kind = { functional : bool; byref : bool; ghost : bool;
                     xposts : U.xpost list }
 
-let data_param = { functional = false; ghost = false; xposts = [] }
+let data_param = { functional = false; byref = false; ghost = false; xposts = [] }
 
 let param_kind pat (s: U.fun_spec option) =
   let functional = match snd (get_pattern_id pat) with
     | Some { ptyp_desc = Ptyp_arrow _; _ } -> true
     | _ -> false in
+  let byref = match snd (get_pattern_id pat) with
+    | Some { ptyp_desc = Ptyp_constr ({txt = Lident "ref"; _}, [_]); _ } -> true
+    | _ -> false in
   let xposts = match s with
     | Some s when functional -> s.fun_xpost
     | _ -> [] in
-  { functional; ghost = pattern_is_ghost pat; xposts }
+  { functional; byref; ghost = pattern_is_ghost pat; xposts }
 
 (* [s] is the contract of the parameter, unless it is the one of the [fun] *)
 let param_spec e s = if e.Uast.spexp_spec = None then s else None
@@ -879,7 +882,7 @@ let mayraise e =
           | AId _id -> assert false (* how? *)
           | ACons (id, _) -> mk_raise_name id.id_name
           | ATuple _ | ACst _ | AFun _ | AUnop _ | ABinop _
-          | ACast _ -> assert false in
+          | ACast _ | ARef _ -> assert false in
         loop (S.add s acc) e
     | Sexp_apply (f, el) when is_ident f.spexp_desc ->
         (* f a b --> checks what f can raise *)
@@ -1485,8 +1488,13 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
             (* data arguments stay in order; functional arguments become
                continuation arguments, in order *)
             let kinds = List.combine kinds (List.combine sargs args) in
-            let pargs = List.filter_map (fun (k, (_, a)) ->
-              if k.functional then None else Some a) kinds in
+            let pargs = List.filter_map (fun (k, (se, a)) ->
+              if k.functional then None
+              else if k.byref then match a.atom_desc with
+                | AId id -> Some { a with atom_desc = ARef id }
+                | _ -> identify_fail se ~msg:
+                         "a reference argument must be a reference variable"
+              else Some a) kinds in
             let kargs = List.filter_map (fun (k, (se, a)) ->
               if not k.functional then None else match a.atom_desc with
                 | AId id -> Some (mk_callable ~loc:a.atom_loc @@ CId id)

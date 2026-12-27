@@ -143,6 +143,7 @@ and pp_atom ?(paren=false) fmt (a: atom) =
       fprintf fmt (protect_on true "fun %s ->@;<1 2>@[%a@]")
         x.id_name pp_expr e
   | AId x -> fprintf fmt "%s" x.id_name
+  | ARef x -> fprintf fmt "&%s" x.id_name
   | ATuple al ->
       fprintf fmt "@[(%a)@]" (pp_print_list ~pp_sep:pp_coma pp_atom) al
   | ACons (c, []) -> fprintf fmt "%s" c.id_name

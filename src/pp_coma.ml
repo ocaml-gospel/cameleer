@@ -148,6 +148,7 @@ and pp_atom ?(comma_tuple=true) ?(paren=false) ?(curly=false) fmt (a: catom) =
         (pp_cbinder ~paren:true) binder
         (fun fmt e -> pp_expr fmt e) e
   | CAId x -> fprintf fmt (curly_braces curly "%s") x.id_name
+  | CARef x -> fprintf fmt "&%s" x.id_name
   | CATuple al ->
       let pp_sep = if comma_tuple then pp_comma else pp_space in
       fprintf fmt (protect_on paren (curly_braces curly "@[%a@]"))

@@ -66,6 +66,7 @@ and atom_desc =
   | AId of id
   | ABinop of atom * op * atom
   | AUnop of op * atom
+  | ARef of id
   | ACst of constant
   | AFun of bool * binder * expr
   | ATuple of atom list
@@ -171,6 +172,7 @@ and catom_desc =
   | CAId of id
   | CABinop of catom * op * catom
   | CAUnop of op * catom
+  | CARef of id
   | CACst of constant
   | CAFun of cbinder * cexpr
   | CATuple of catom list

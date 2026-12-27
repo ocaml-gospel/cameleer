@@ -37,6 +37,7 @@ let rec atom_types a = match a.atom_desc with
       failwith (Format.sprintf "missing type for `%s'" id.id_name)
   | ABinop (_, _, _) -> assert false
   | AUnop (_, _) -> assert false
+  | ARef _ -> assert false
   | ACst _ -> assert false
   | AFun (_, _, _) -> assert false
   | ATuple a ->
@@ -451,7 +452,7 @@ let rec expr e = match e.expr_desc with
       compile ~mk_case ~mk_let ~mk_if a pl
 
 and atom a = match a.atom_desc with
-  | ACst _ | AId _ -> a
+  | ACst _ | AId _ | ARef _ -> a
   | ABinop (a1, o, a2) ->
       let atom_desc = ABinop (atom a1, o, atom a2) in
       { a with atom_desc }
