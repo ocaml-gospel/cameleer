@@ -1204,7 +1204,11 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
 
   | Sexp_ident {txt; _} ->
       let id = mk_id ~loc (string_of_longident txt) in
-      callk (mk_atom ~loc (AId id))
+      let desc = match k, etype with
+        | KName _, Some { ptyp_desc = Ptyp_constr ({txt = Lident "ref"; _}, [_]); _ } ->
+            ARef id
+        | _ -> AId id in
+      callk (mk_atom ~loc desc)
 
   | Sexp_tuple el ->
       let a = mk_atom ~loc (ATuple (List.map atom_of_sexpr el)) in
@@ -1351,8 +1355,9 @@ let rec expr ?(etype: core_type option=None) (e: Uast.s_expression) k : expr_des
                 let arg = mk_atom ~loc:loc1 (ARef r) in
                 ELetK (kid, [(id, pty)], [], body,
                        mk_expr ~loc:loc1 @@ EApp (mk_callable ~loc:loc1 (CId kid), [arg], []))
-            | None -> identify_fail e1 ~msg:
-                        "a reference can only be bound to `ref e' or to a reference variable"
+            | None ->
+                ELetK (kid, [(id, pty)], [], body,
+                       mk_expr ~loc:loc1 @@ expr ~etype:pty e1 (KName kid))
           else expr ~etype:pty e1 (KLet (id, pty, body))
       end
 
