@@ -72,7 +72,7 @@ let rec pp_expr ?(_fn_name="") fmt (e: cexpr) =
   | CEAssert (phi, e) ->
       fprintf fmt "@[%a@]@ @[%a@]"
         pp_cpre phi
-        (fun fmt e -> pp_expr fmt e) e
+        pp_prefix_body e
   | CEHide e -> fprintf fmt "(! @[%a@])" (fun fmt e -> pp_expr fmt e) e
   | CELet (x, a, e2) ->
       fprintf fmt "@[%a@]@\n[%a =@ @[<hov 2>%a@]]"
@@ -91,7 +91,7 @@ let rec pp_expr ?(_fn_name="") fmt (e: cexpr) =
       fprintf fmt "@[[&%a <-@ @[<hov 2>%a@]]@]@\n@[%a@]"
         pp_id r
         (fun fmt e -> pp_atom fmt e) a
-        (fun fmt e -> pp_expr fmt e) e2
+        pp_prefix_body e2
   | CEApp (c, al, []) ->
       fprintf fmt "@[%a @[%a@]@]"
         (pp_callable ~_fn_name) c
@@ -123,6 +123,13 @@ let rec pp_expr ?(_fn_name="") fmt (e: cexpr) =
         (pp_print_list ~pp_sep:pp_space (pp_cbinder ~paren:true)) xs
         (pp_print_list ~pp_sep:pp_newline pp_kont) o
         (fun fmt e -> pp_expr fmt e) e1
+
+(* postfix under prefix construct must be parenthesized *)
+and pp_prefix_body fmt e =
+  match e.cexpr_desc with
+  | CELet _ | CELetRef _ | CELetK _ ->
+      fprintf fmt "(@[%a@])" (fun fmt e -> pp_expr fmt e) e
+  | _ -> pp_expr fmt e
 
 and pp_atom ?(comma_tuple=true) ?(paren=false) ?(curly=false) fmt (a: catom) =
   match a.catom_desc with
